@@ -26,6 +26,10 @@ import rotasRota from './routes/RotasRota';
 import rotasAtribuicao from './routes/RotasAtrbuicao'; 
 import MiddlewareErro from './middlewares/MiddlewareErro'; 
 import rotasWhatsApp from './routes/RotasWhatsApp';
+import rotasSistemasEscala from "./routes/RotasSistemasEscala";
+import rotasResponsaveis from "./routes/RotasResponsaveis";
+import rotasCorridas from "./routes/RotasCorridas";
+import rotasAppMotorista from "./routes/RotasAppMotorista";
 import rotasUsuario from './routes/RotasUsuario';
 import rotasSaude from './routes/RotasSaude';
 
@@ -87,6 +91,10 @@ async function startApp() {
         app.use(rotasRota); 
         app.use(rotasAtribuicao); 
         app.use(rotasWhatsApp); 
+        app.use(rotasSistemasEscala);
+        app.use(rotasResponsaveis);
+        app.use(rotasCorridas);
+        app.use(rotasAppMotorista);
         app.use(MiddlewareErro); 
 
         // 5. Inicialização do Servidor Express na Rede Local

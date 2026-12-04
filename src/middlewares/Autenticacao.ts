@@ -16,7 +16,12 @@ export async function autenticar(req: Request, res: Response, next: NextFunction
         const senhaSecreta = process.env.JWT_SECRET;
         if (!senhaSecreta) throw new Error('JWT_SECRET não definido.');
 
-        const decoded = jwt.verify(token, senhaSecreta) as { id: number };
+        const decoded = jwt.verify(token, senhaSecreta) as { id: number; tipo?: string };
+
+        // Token do app dos motoristas não vale nas rotas de gestão.
+        if (decoded.tipo === 'MOTORISTA') {
+            return res.status(401).json({ erro: 'Token inválido para esta rota.' });
+        }
 
         // Busca o usuário com papéis e permissões atualizados
         const repositorio = AppDataSource.getRepository(Usuario);

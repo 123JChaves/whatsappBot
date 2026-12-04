@@ -26,6 +26,16 @@ class UsuarioController {
     }
 
 
+    /** GET /usuarios/papeis/admin (o papel vem do caminho, não de parâmetro). */
+    static async listarAdministradores(_req: Request, res: Response): Promise<Response> {
+        return res.status(200).json(await ServicosUsuario.listarPorPapel('admin'));
+    }
+
+    /** GET /usuarios/papeis/user */
+    static async listarUsuariosComuns(_req: Request, res: Response): Promise<Response> {
+        return res.status(200).json(await ServicosUsuario.listarPorPapel('user'));
+    }
+
     static async buscarPorLid(req: Request, res: Response): Promise<Response> {
         const { whatsappLid } = req.params;
         if (!whatsappLid || typeof whatsappLid !== 'string') {

@@ -20,6 +20,12 @@ import { Banimento } from "./models/Banimento";
 import { SolicitacaoCorrida } from "./models/SolicitaçãoCorrida";
 import { Papeis } from "./models/Papeis";
 import { Permissoes } from "./models/Permissoes";
+import { ConfiguracaoSistema } from "./models/ConfiguracaoSistema";
+import { EscalaRotativaDia } from "./models/EscalaRotativaDia";
+import { ResponsavelRotaDia } from "./models/ResponsavelRotaDia";
+import { RotaLiberadaDia } from "./models/RotaLiberadaDia";
+import { EscalaRotativaBase } from "./models/EscalaRotativaBase";
+import { BloquinhoEnviado } from "./models/BloquinhoEnviado";
 
 export const AppDataSource = new DataSource({
     type: 'mysql',
@@ -40,7 +46,7 @@ export const AppDataSource = new DataSource({
     entities: [
         Administrador, Usuario, Motorista, Passageiro, Endereco, Bairro, Cidade, Estado, Pais,
         Empresa, Rota, ListaJoia, ListaRota, DiasTipo, Banimento, OrdemJoinha, RotaAtribuida,
-        SolicitacaoCorrida, Papeis, Permissoes
+        SolicitacaoCorrida, Papeis, Permissoes, ConfiguracaoSistema, EscalaRotativaDia, ResponsavelRotaDia, RotaLiberadaDia, EscalaRotativaBase, BloquinhoEnviado
     ],
     subscribers: [],
     // Adaptação para rodar migrações tanto localmente (.ts) quanto compilado (.js)

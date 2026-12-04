@@ -21,6 +21,21 @@ export class Motorista {
     @Column({ type: "boolean", default: false, nullable: true })
     podeFazerRota?: boolean;
 
+    /** Escala rotativa: fica sempre no backup e não entra no rodízio. */
+    @Column({ type: "boolean", default: false })
+    backupPermanente!: boolean;
+
+    /** Senha do app dos motoristas (hash bcrypt), definida pelo admin. Nunca sai nas consultas. */
+    @Column({ type: "varchar", length: 100, nullable: true, select: false })
+    senhaApp?: string | null;
+
+    @Column({ type: "timestamp", nullable: true })
+    senhaAppDefinidaEm?: Date | null;
+
+    /** Token de push do Expo do celular do motorista. */
+    @Column({ type: "varchar", length: 200, nullable: true, select: false })
+    expoPushToken?: string | null;
+
     @Column({ type: "timestamp", default: () => "CURRENT_TIMESTAMP" })
     dataDeRegistro!: Date;
 

@@ -12,6 +12,17 @@ export const CanaisEventos = {
     MOTORISTA_ALTERADO: "moove.motorista.alterado",
     PASSAGEIRO_ALTERADO: "moove.passageiro.alterado",
     ESCALA_GERADA: "moove.escala.gerada",
+    ESCALA_ROTATIVA_GERADA: "moove.escala_rotativa.gerada",
+    SISTEMA_ESCALA_ALTERADO: "moove.sistema_escala.alterado",
+    RESPONSAVEL_ALTERADO: "moove.responsavel.alterado",
+    SOLICITACAO_CRIADA: "moove.solicitacao.criada",
+    SOLICITACAO_CANCELADA: "moove.solicitacao.cancelada",
+    CORRIDA_DISPONIVEL: "moove.corrida.disponivel",
+    CORRIDA_ASSUMIDA: "moove.corrida.assumida",
+    CORRIDA_CONFIRMADA: "moove.corrida.confirmada",
+    CORRIDA_ACEITE_BLOQUEADO: "moove.corrida.aceite_bloqueado",
+    ROTA_LIBERADA: "moove.rota_dia.liberada",
+    ROTA_ASSUMIDA: "moove.rota_dia.assumida",
 } as const;
 
 export type CanalEvento = (typeof CanaisEventos)[keyof typeof CanaisEventos];

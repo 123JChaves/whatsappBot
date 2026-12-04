@@ -24,15 +24,18 @@ rotasUsuario.get('/usuario/whatsapp/:whatsappLid',
 );
 
 // 1. Apenas ADMINISTRADORES conseguem listar outros Administradores
+// (o papel vai no parâmetro: sem ele o controller respondia sempre 400)
 rotasUsuario.get('/usuarios/papeis/admin',
-
-    UsuarioController.listarUsuariosPorPapel
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR_ADMIN),
+    UsuarioController.listarAdministradores
 );
 
 // 2. Ambos (ADMIN e USER) conseguem listar os usuários comuns
 rotasUsuario.get('/usuarios/papeis/user',
-
-    UsuarioController.listarUsuariosPorPapel
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR),
+    UsuarioController.listarUsuariosComuns
 );
 
 // Rota para cadastrar um usuário (Apenas Admin)

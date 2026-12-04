@@ -56,7 +56,8 @@ class MotoristaService {
                 telefoneWhatsApp: true,
                 whatsAppLid: true,
                 ativo: true,
-                podeFazerRota: true
+                podeFazerRota: true,
+                senhaAppDefinidaEm: true
             },
         });
 
