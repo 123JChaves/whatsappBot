@@ -1,3 +1,7 @@
+// RotasSistemasEscala importa o botInstance de "../index"; carregar o index de verdade sobe o servidor
+// e o Baileys (ESM), que o Jest não transforma. O bot não importa para este teste.
+jest.mock("../index", () => ({ botInstance: null }));
+
 import rotasAdministrador from "../routes/RotasAdministrador";
 import rotasAtribuicao from "../routes/RotasAtrbuicao";
 import rotasAutenticacao from "../routes/RotasAutenticacao";
