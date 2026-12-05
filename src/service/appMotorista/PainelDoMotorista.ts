@@ -19,6 +19,19 @@ export interface MinhaRota {
   corridas: ResumoDaCorrida[];
 }
 
+/** Viagem do motorista na escala (para bloquinho e para compilar corridas). */
+export interface MinhaViagem {
+  id: number;
+  numero: number;
+  dataViagem: string;
+  /** Rotas das corridas da viagem ("ROTA 7", "ROTA 9"). */
+  rotas: string[];
+  /** Corridas de mais de uma rota na mesma viagem. */
+  compilada: boolean;
+  passageiros: number;
+  enderecos: number;
+}
+
 export interface MeuDia {
   /** Dia da escala (D). */
   data: string;
@@ -29,6 +42,26 @@ export interface MeuDia {
   rotas: MinhaRota[];
   /** Corridas dele fora dessas rotas (assumidas uma a uma). */
   avulsas: ResumoDaCorrida[];
+  /** Viagens dele nesta escala e turno. */
+  viagens: MinhaViagem[];
+}
+
+/** Agrupa as corridas confirmadas por viagem. Puro, para os testes. */
+export function viagensDasCorridas(corridas: ResumoDaCorrida[]): MinhaViagem[] {
+  const porViagem = new Map<number, ResumoDaCorrida[]>();
+  for (const c of corridas) if (c.viagem) porViagem.set(c.viagem.id, [...(porViagem.get(c.viagem.id) || []), c]);
+  return [...porViagem.entries()].map(([id, lista]) => {
+    const rotas = [...new Set(lista.map(c => (c.rota?.ordem || "sem rota").trim()))].sort();
+    return {
+      id,
+      numero: lista[0].viagem!.numero,
+      dataViagem: lista[0].dataViagem,
+      rotas,
+      compilada: rotas.length > 1,
+      passageiros: lista.length,
+      enderecos: new Set(lista.map(c => c.passageiro.endereco || `p${c.passageiro.id}`)).size,
+    };
+  }).sort((a, b) => a.dataViagem.localeCompare(b.dataViagem) || a.rotas[0].localeCompare(b.rotas[0]) || a.numero - b.numero);
 }
 
 type ResponsavelDaRota = { rota: MinhaRota["rota"]; responsavel: { id: number } | null };
@@ -84,6 +117,7 @@ export function montarMeuDia(
     tipoTurno,
     rotas,
     avulsas: minhas.filter(c => !nasRotas.has(c.id)),
+    viagens: viagensDasCorridas(minhas),
   };
 }
 

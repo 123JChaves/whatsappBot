@@ -22,7 +22,7 @@ export async function tratarSolicitacaoDoPassageiro(ctx: ContextoDoBot, mensagem
       return true;
     }
     const resposta = await atenderPedido(leitura.pedido, autorLid, chatId);
-    avisos.noChat(chatId, resposta);
+    avisos.noChat(chatId, resposta.texto, resposta.mencoes);
   } catch (erro: any) {
     if (erro instanceof PassageiroNaoEncontrado) {
       avisos.noChat(chatId, `SISTEMA\n\n❌ ${erro.message}`);

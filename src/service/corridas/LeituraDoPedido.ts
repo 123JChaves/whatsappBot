@@ -54,6 +54,16 @@ export function lerPedido(texto: string): LeituraDoPedido {
 }
 
 /** "04:00" → "04h00" (como aparece nas mensagens). */
+/** "03h10", "3:10" ou "3h" → "03:10"; inválido → null. */
+export function horarioValido(horario: string): string | null {
+  const achado = String(horario || "").trim().match(/^(\d{1,2})\s*[h:]\s*(\d{2})?$/i);
+  if (!achado) return null;
+  const hora = Number(achado[1]);
+  const minuto = Number(achado[2] ?? 0);
+  if (hora > 23 || minuto > 59) return null;
+  return `${String(hora).padStart(2, "0")}:${String(minuto).padStart(2, "0")}`;
+}
+
 export function horarioParaTexto(horario: string | null | undefined): string {
   return horario ? horario.replace(":", "h") : "";
 }

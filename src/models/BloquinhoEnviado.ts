@@ -23,6 +23,10 @@ export class BloquinhoEnviado {
   @Column({ type: "enum", enum: ["IDA", "VOLTA"] })
   tipoTurno!: "IDA" | "VOLTA";
 
+  /** Viagem da rota (1 quando a rota não foi dividida). O limite de envios é por viagem. */
+  @Column({ type: "int", default: 1 })
+  numeroViagem!: number;
+
   @CreateDateColumn()
   enviadoEm!: Date;
 }

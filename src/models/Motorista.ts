@@ -32,6 +32,10 @@ export class Motorista {
     @Column({ type: "timestamp", nullable: true })
     senhaAppDefinidaEm?: Date | null;
 
+    /** App dos motoristas: disponível = recebe os push; indisponível = não recebe. */
+    @Column({ type: "boolean", default: true })
+    disponivelNoApp!: boolean;
+
     /** Token de push do Expo do celular do motorista. */
     @Column({ type: "varchar", length: 200, nullable: true, select: false })
     expoPushToken?: string | null;

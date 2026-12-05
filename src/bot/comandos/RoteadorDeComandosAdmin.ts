@@ -85,7 +85,10 @@ export async function tratarComandoAdmin(ctx: ContextoDoBot, mensagem: MensagemR
 
   const comando = montarComando(ctx, mensagem);
   if (!ehComandoAdminConhecido(comando.acao)) return false;
-  if (!(await ehAdministrador(ctx, mensagem))) return false;
+  if (!(await ehAdministrador(ctx, mensagem))) {
+    console.warn(`⚠️ [COMANDO IGNORADO] ${comando.acao} de ${mensagem.autorLid}: não está na tabela administrador (whatsappLid/telefoneWhatsApp).`);
+    return false;
+  }
 
   const definicao = COMANDOS[comando.acao];
   try {

@@ -11,8 +11,8 @@ import { compararRotasParaEspelho } from "../escala/RegrasEscala";
 import { responsavelDoDiaService } from "../responsavel/ResponsavelDoDiaService";
 
 /**
- * Lista geral das rotas de um turno (tarde ou madrugada) para o dia de execução,
- * separada em IDA e VOLTA. Todo passageiro começa ❌ e vira ✅ quando pede a corrida.
+ * Lista geral das rotas de um turno (tarde ou madrugada) para o dia de execução.
+ * Uma mensagem só, que reage aos pedidos de IDA: todo passageiro começa ❌ e vira ✅ quando pede a ida.
  * Publicada no grupo dos motoristas (10h00 tarde, 16h00 madrugada, ou pelo admin).
  */
 export type PeriodoDaLista = "ROTA_TARDE" | "ROTA_MADRUGADA";
@@ -39,10 +39,10 @@ export interface RotaDaLista {
 
 const HORARIO_PADRAO: Record<PeriodoDaLista, string> = { ROTA_TARDE: "18h00", ROTA_MADRUGADA: "04h00" };
 
-export function cabecalhoDaLista(periodo: PeriodoDaLista, tipoTurno: Turno, execucao: Date): string {
+export function cabecalhoDaLista(periodo: PeriodoDaLista, execucao: Date): string {
   const madrugada = periodo === "ROTA_MADRUGADA";
   return [
-    `${madrugada ? "🌌" : "🌅"} *Atendimento do turno da ${madrugada ? "madrugada" : "tarde"} — ${tipoTurno === "IDA" ? "Ida" : "Volta"}:*`,
+    `${madrugada ? "🌌" : "🌅"} *Atendimento do turno da ${madrugada ? "madrugada" : "tarde"}:*`,
     `📅 *Execução:* ${nomeDoDiaDaSemana(execucao)} (${diaMesAno(execucao)})`,
   ].join("\n");
 }
@@ -50,7 +50,6 @@ export function cabecalhoDaLista(periodo: PeriodoDaLista, tipoTurno: Turno, exec
 /** Texto de uma lista (ida ou volta). Puro, para os testes. */
 export function textoDaLista(
   periodo: PeriodoDaLista,
-  tipoTurno: Turno,
   execucao: Date,
   rotas: RotaDaLista[],
   marcas: Map<number, MarcaDoPassageiro>,
@@ -58,7 +57,7 @@ export function textoDaLista(
 ): string {
   const blocos = rotas.map(({ rota, motorista, liberada }) => {
     const quem = liberada ? "🆓 _(rota liberada)_" : motorista ? identificacaoDoMotorista(motorista, mencoes) : SEM_MOTORISTA;
-    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO[periodo], quem);
+    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO[periodo], quem, "", ""); // sem o 📌
     const passageiros = ordenarPorEmbarque(rota.passageiros || []);
     const linhas = passageiros.length === 0
       ? ["_(Sem passageiros vinculados)_"]
@@ -69,7 +68,7 @@ export function textoDaLista(
         });
     return `${linha}\n\n${linhas.join("\n")}`;
   });
-  return `${cabecalhoDaLista(periodo, tipoTurno, execucao)}\n\n${blocos.join("\n\n")}`;
+  return `${cabecalhoDaLista(periodo, execucao)}\n\n${blocos.join("\n\n")}`;
 }
 
 async function rotasDoPeriodo(periodo: PeriodoDaLista): Promise<Rota[]> {
@@ -114,16 +113,12 @@ export function execucaoPadrao(periodo: PeriodoDaLista, hoje: Date): Date {
   return dia;
 }
 
-/** As duas listas (ida e volta) do turno; vazio quando não há rotas cadastradas no turno. */
+/** A lista do turno (uma mensagem, ✅ = pediu a ida); vazio quando não há rotas cadastradas no turno. */
 export async function listasGerais(periodo: PeriodoDaLista, execucao: Date): Promise<ListaGeral[]> {
   const rotas = await rotasDoPeriodo(periodo);
   if (rotas.length === 0) return [];
-  const listas: ListaGeral[] = [];
-  for (const tipoTurno of ["IDA", "VOLTA"] as Turno[]) {
-    const mencoes: string[] = [];
-    const [comMotoristas, marcas] = await Promise.all([motoristasDasRotas(rotas, execucao, tipoTurno), marcasDoDia(rotas, execucao, tipoTurno)]);
-    const texto = textoDaLista(periodo, tipoTurno, execucao, comMotoristas, marcas, mencoes);
-    listas.push({ texto, mencoes: [...new Set(mencoes)] });
-  }
-  return listas;
+  const mencoes: string[] = [];
+  const [comMotoristas, marcas] = await Promise.all([motoristasDasRotas(rotas, execucao, "IDA"), marcasDoDia(rotas, execucao, "IDA")]);
+  const texto = textoDaLista(periodo, execucao, comMotoristas, marcas, mencoes);
+  return [{ texto, mencoes: [...new Set(mencoes)] }];
 }

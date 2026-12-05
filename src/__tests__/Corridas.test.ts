@@ -81,12 +81,40 @@ describe("Split e confirmação pelo app", () => {
     expect(grupos.map(g => g.map(c => c.id))).toEqual([[1, 2], [3]]);
   });
 
-  it("anuncia a confirmação no grupo dos passageiros", () => {
-    const texto = textoDeConfirmacao([corrida(1, "Ana"), corrida(2, "Bia", { horarioDesejado: "03:30" })], "Carlos");
-    expect(texto.startsWith("*SOLICITAÇÃO*")).toBe(true);
-    expect(texto).toContain("O motorista *Carlos* confirmou a viagem de *IDA do dia 04/12*");
-    expect(texto).toContain("✅ *Ana* — chegada 04h00");
-    expect(texto).toContain("✅ *Bia* — chegada 03h30");
+  it("confirmação no grupo com os embarques, no formato combinado", () => {
+    const mencoes: string[] = [];
+    const p = (id: number, nome: string, lid: string, embarque: string) =>
+      corrida(id, nome, { horarioEmbarque: embarque, passageiro: { id, nome, whatsAppLid: lid } });
+    const texto = textoDeConfirmacao(
+      [p(2, "Brenda Alves", "222", "03:25"), p(1, "Juliano Chaves Baptista", "111", "03:20"), p(3, "Carla Almeida", "333", "03:30"), p(4, "Laine", "444", "03:35")],
+      { nome: "Felipe Pacheco", whatsAppLid: "999" } as any, mencoes);
+    expect(texto.split("\n")).toEqual([
+      "*SOLICITAÇÃO*",
+      "",
+      "Olá Juliano Chaves Baptista, Brenda Alves, Carla Almeida e Laine, a viagem de *IDA*, dia *04/12*, de vocês foi confirmada!",
+      "Motorista: @999",
+      "",
+      "🚨*Embarques:*",
+      "@111: 03h20",
+      "@222: 03h25",
+      "@333: 03h30",
+      "@444: 03h35",
+    ]);
+    expect(mencoes).toEqual(["999@lid", "111@lid", "222@lid", "333@lid", "444@lid"]);
+  });
+
+  it("um passageiro só: Embarque no singular", () => {
+    const texto = textoDeConfirmacao(
+      [corrida(1, "Juliano", { horarioEmbarque: "03:50", passageiro: { id: 1, nome: "Juliano", whatsAppLid: "111" } })],
+      { nome: "Felipe", whatsAppLid: "999" } as any, []);
+    expect(texto).toContain("🚨*Embarque:*\n@111: 03h50");
+    expect(texto).not.toContain("Embarques");
+  });
+
+  it("um passageiro só: sem 'de vocês'", () => {
+    const texto = textoDeConfirmacao([corrida(1, "Ana", { horarioEmbarque: "03:10", passageiro: { id: 1, nome: "Ana", whatsAppLid: "111" } })],
+      { nome: "Felipe", whatsAppLid: "999" } as any, []);
+    expect(texto).toContain("Olá Ana, a viagem de *IDA*, dia *04/12*, foi confirmada!");
   });
 
   it("várias corridas liberadas saem numa mensagem só", () => {
@@ -107,12 +135,31 @@ describe("Rota toda liberada", () => {
     const texto = textoRotaDisponivel(rota, new Date(2026, 11, 4), "IDA", "Carlos", [pedido]);
     expect(texto.split("\n")[0]).toBe("🆓 *ROTA DISPONÍVEL: ROTA 07 - Centro*");
     expect(texto).toContain("IDA · 📅 04/12 · liberada por Carlos");
-    expect(texto).toContain("Pedidos esperando motorista (1):");
+    expect(texto).toContain("1 pedido esperando motorista:");
     expect(texto).toContain("#5 👤 Ana");
   });
 
   it("rota liberada antes de qualquer pedido", () => {
     const texto = textoRotaDisponivel(rota, new Date(2026, 11, 4), "IDA", "Carlos", []);
     expect(texto).toContain("Nenhum pedido ainda. Os próximos ficam esperando quem assumir.");
+  });
+});
+
+import { plural, quantidade } from "../utils/texto/Plural";
+import { juntarNomes, textoDeNovoMotorista } from "../service/corridas/CorridaService";
+
+describe("Singular e plural nas mensagens", () => {
+  it("concorda com a quantidade", () => {
+    expect(quantidade(1, "pedido", "pedidos")).toBe("1 pedido");
+    expect(quantidade(3, "pedido", "pedidos")).toBe("3 pedidos");
+    expect(plural(0, "corrida", "corridas")).toBe("corridas");
+    expect(juntarNomes(["Ana"])).toBe("Ana");
+    expect(juntarNomes(["Ana", "Bia", "Caio"])).toBe("Ana, Bia e Caio");
+  });
+
+  it("aviso de novo motorista no singular e no plural", () => {
+    const c = (nome: string) => ({ tipoTurno: "IDA", dataViagem: "2026-12-05", passageiro: { nome } }) as any;
+    expect(textoDeNovoMotorista([c("Ana")], "Carlos")).toBe("*SOLICITAÇÃO*\n\nOlá *Ana*, a viagem de *IDA do dia 05/12* será feita pelo motorista *Carlos*.");
+    expect(textoDeNovoMotorista([c("Ana"), c("Bia")], "Carlos")).toBe("*SOLICITAÇÃO*\n\nOlá *Ana* e *Bia*, a viagem de *IDA do dia 05/12* de vocês será feita pelo motorista *Carlos*.");
   });
 });

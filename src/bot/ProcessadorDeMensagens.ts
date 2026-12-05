@@ -1,6 +1,6 @@
 import { proto } from "@whiskeysockets/baileys";
 import { ContextoDoBot } from "./ContextoDoBot";
-import { interpretarMensagem, MensagemRecebida } from "./mensagens/MensagemRecebida";
+import { interpretarMensagem, MensagemRecebida, TOLERANCIA_MENSAGEM_ANTIGA_SEGUNDOS } from "./mensagens/MensagemRecebida";
 import { vincularPelaMensagem } from "./mensagens/VinculoDeLid";
 import { tratarExtracaoDeLid } from "./fluxos/ExtracaoDeLid";
 import { tratarComandoAdmin } from "./comandos/RoteadorDeComandosAdmin";
@@ -30,9 +30,29 @@ const FLUXOS_DA_OPERACAO: Fluxo[] = [
 export async function processarMensagens(ctx: ContextoDoBot, mensagens: proto.IWebMessageInfo[]): Promise<void> {
   for (const bruta of mensagens) {
     const mensagem = interpretarMensagem(bruta, ctx.socket()?.user as any);
+    registrarComando(bruta, mensagem);
     if (!mensagem) continue;
     await processarMensagem(ctx, mensagem);
   }
+}
+
+/**
+ * Registro enxuto no log só dos comandos (texto começando com "@"): se o bot recebeu,
+ * a idade da mensagem e, quando descarta, o motivo. Serve para diagnosticar "o bot não responde".
+ */
+function registrarComando(bruta: proto.IWebMessageInfo, mensagem: MensagemRecebida | null): void {
+  const texto = (bruta.message?.conversation || bruta.message?.extendedTextMessage?.text || "").trim();
+  if (!texto.startsWith("@")) return;
+  const idade = Math.round(Date.now() / 1000 - Number(bruta.messageTimestamp || Date.now() / 1000));
+  const comando = texto.split(/\s+/)[0];
+  if (mensagem) {
+    console.log(`📥 [COMANDO] ${comando} chat=${mensagem.chatId} autor=${mensagem.autorLid} idade=${idade}s`);
+    return;
+  }
+  const motivo = idade > TOLERANCIA_MENSAGEM_ANTIGA_SEGUNDOS
+    ? `mensagem com ${idade}s (limite ${TOLERANCIA_MENSAGEM_ANTIGA_SEGUNDOS}s) — confira o relógio: npm run docker:relogio`
+    : "sem autor identificado";
+  console.warn(`⚠️ [COMANDO DESCARTADO] ${comando} chat=${bruta.key?.remoteJid} → ${motivo}`);
 }
 
 async function processarMensagem(ctx: ContextoDoBot, mensagem: MensagemRecebida): Promise<void> {

@@ -52,6 +52,7 @@ export class FilaDeEnvio {
         const mensagem = this.fila.shift()!;
         try {
           await sock.sendMessage(mensagem.destino, mensagem.mencoes ? { text: mensagem.texto, mentions: mensagem.mencoes } : { text: mensagem.texto });
+          console.log(`📤 [FILA DE ENVIO] ${mensagem.destino}: ${mensagem.texto.split("\n").find(l => l.trim()) ?? ""}`.slice(0, 160));
         } catch (erro) {
           console.error(`❌ [FILA DE ENVIO] Falha ao enviar para ${mensagem.destino}:`, (erro as Error).message);
         }

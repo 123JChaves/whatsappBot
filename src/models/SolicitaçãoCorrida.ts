@@ -1,6 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, Unique, JoinColumn, UpdateDateColumn } from "typeorm";
 import { Passageiro } from "./Passageiro";
 import { Motorista } from "./Motorista";
+import { Viagem } from "./Viagem";
 
 /**
  * Situação da corrida no split:
@@ -63,6 +64,18 @@ export class SolicitacaoCorrida {
     /** O passageiro pediu, mas não estava no local (o motorista marca ❌ no bloquinho). */
     @Column({ type: "boolean", default: false })
     naoCompareceu!: boolean;
+
+    /** Viagem (rota realizada) em que o motorista colocou a corrida; definida ao confirmar. */
+    @Column({ type: "int", nullable: true })
+    viagemId!: number | null;
+
+    @ManyToOne(() => Viagem, { nullable: true, onDelete: "SET NULL" })
+    @JoinColumn({ name: "viagemId" })
+    viagem!: Viagem | null;
+
+    /** Valor da corrida registrado pelo motorista no app (R$). Obsoleto: o valor agora é por viagem. */
+    @Column({ type: "decimal", precision: 10, scale: 2, nullable: true })
+    valor!: string | null;
 
     /** Horário de embarque informado pelo motorista no app (só ida), "HH:MM". */
     @Column({ type: "varchar", length: 5, nullable: true })

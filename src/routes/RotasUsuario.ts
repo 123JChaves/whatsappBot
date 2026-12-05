@@ -7,12 +7,16 @@ import { PermissoesDoSistema } from "../utils/dicionario-rbac/DicionarioRbac";
 const rotasUsuario = Router();
 
 // Rota para listar todos os usuários (Geral)
-rotasUsuario.get('/usuarios',    
+rotasUsuario.get('/usuarios',
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR_ADMIN),
     UsuarioController.listar
 );
 
 // Rota para exibir um usuário (por ID)
-rotasUsuario.get('/usuario/:id',    
+rotasUsuario.get('/usuario/:id',
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR),
     UsuarioController.mostrarUm
 );
 

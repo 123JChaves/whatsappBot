@@ -71,7 +71,8 @@ export class TarefasAgendadas {
 
     const nomes = penalizados.map((m, i) => `${i + 1}. *${m.nome}*`).join("\n");
     await this.ctx.mensageiro.enviarComTitulo(
-      this.ctx.grupos.principal, "⚠️ QUEIMARAM A LARGADA", `Os seguintes motoristas queimaram a largada:\n\n${nomes}`,
+      this.ctx.grupos.principal, penalizados.length === 1 ? "⚠️ QUEIMOU A LARGADA" : "⚠️ QUEIMARAM A LARGADA",
+      `${penalizados.length === 1 ? "O seguinte motorista queimou a largada" : "Os seguintes motoristas queimaram a largada"}:\n\n${nomes}`,
     );
   }
 
@@ -81,7 +82,7 @@ export class TarefasAgendadas {
     await this.ctx.mensageiro.enviarTexto(this.ctx.grupos.principal, texto);
   }
 
-  /** 10h00 (tarde de hoje) e 16h00 (madrugada de amanhã): listas gerais de ida e de volta; só se houver rotas. */
+  /** 10h00 (tarde de hoje) e 16h00 (madrugada de amanhã): lista geral (✅ = pediu a ida); só se houver rotas. */
   private async publicarListas(periodo: PeriodoDaLista): Promise<void> {
     const listas = await listasGerais(periodo, execucaoPadrao(periodo, hojeEmSaoPaulo()));
     for (const lista of listas) avisos.noChat(this.ctx.grupos.principal, lista.texto, lista.mencoes);

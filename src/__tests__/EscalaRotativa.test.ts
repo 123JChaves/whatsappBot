@@ -128,24 +128,24 @@ describe("Liga/desliga dos sistemas", () => {
   });
 });
 
-describe("Lista geral das rotas (ida e volta)", () => {
+describe("Lista geral das rotas", () => {
   const { textoDaLista, execucaoPadrao } = require("../service/whatsapp/lista/ListaGeralDeRotas");
   const passageiros = [
     { id: 1, nome: "Lorena", ordem_na_rota: 1, endereco: { nome: "Rua da Soja", numero: "201" } },
     { id: 2, nome: "Rayssa", ordem_na_rota: 2, endereco: { nome: "Rua Santa Cruz", numero: "1959" } },
   ];
-  const rota = { id: 11, ordem: "ROTA 11", nome: "Aeroporto", horario: "04h00", empresas: [{ nome: "Employer", icone: "🔹" }], passageiros };
+  const rota = { id: 11, ordem: "ROTA 11", nome: "Aeroporto", horario: "04h00", empresas: [{ nome: "Employer" }], passageiros };
 
-  it("todos começam ❌ e quem pediu fica ✅ (com o split indicado)", () => {
+  it("uma lista só, sem 'ida' no título e sem o 📌; quem pediu fica ✅", () => {
     const mencoes: string[] = [];
     const marcas = new Map([[2, { pediu: true, observacao: "🔁 Carlos" }]]);
-    const texto = textoDaLista("ROTA_MADRUGADA", "VOLTA", new Date(2026, 11, 5),
+    const texto = textoDaLista("ROTA_MADRUGADA", new Date(2026, 11, 5),
       [{ rota, motorista: { nome: "Juliano", whatsAppLid: "999" }, liberada: false }], marcas, mencoes);
     expect(texto.split("\n")).toEqual([
-      "🌌 *Atendimento do turno da madrugada — Volta:*",
+      "🌌 *Atendimento do turno da madrugada:*",
       "📅 *Execução:* Sábado (05/12/2026)",
       "",
-      "🔹EMPLOYER - ROTA 11 - Aeroporto: 04h00/@999",
+      "EMPLOYER - ROTA 11 - Aeroporto: 04h00/@999",
       "",
       "1️⃣ Lorena - Rua da Soja, 201❌",
       "2️⃣ Rayssa - Rua Santa Cruz, 1959✅ 🔁 Carlos",
@@ -154,8 +154,8 @@ describe("Lista geral das rotas (ida e volta)", () => {
   });
 
   it("rota liberada aparece sem motorista", () => {
-    const texto = textoDaLista("ROTA_TARDE", "IDA", new Date(2026, 11, 4), [{ rota, motorista: null, liberada: true }], new Map(), []);
-    expect(texto).toContain("🌅 *Atendimento do turno da tarde — Ida:*");
+    const texto = textoDaLista("ROTA_TARDE", new Date(2026, 11, 4), [{ rota, motorista: null, liberada: true }], new Map(), []);
+    expect(texto).toContain("🌅 *Atendimento do turno da tarde:*");
     expect(texto).toContain("04h00/🆓 _(rota liberada)_");
   });
 
@@ -165,3 +165,4 @@ describe("Lista geral das rotas (ida e volta)", () => {
     expect(execucaoPadrao("ROTA_MADRUGADA", hoje)).toEqual(new Date(2026, 11, 5));
   });
 });
+

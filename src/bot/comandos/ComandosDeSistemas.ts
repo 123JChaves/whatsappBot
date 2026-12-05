@@ -58,7 +58,7 @@ export async function mostrarEscalaRotativa({ parametro, chatId, ctx, responder 
 
 /** @rotativa_madrugada [dia] — rotas da madrugada (dia seguinte) com os motoristas. */
 /**
- * @lista_tarde [dia] / @lista_madrugada [dia] — publica as listas gerais (ida e volta) no grupo.
+ * @lista_tarde [dia] / @lista_madrugada [dia] — publica a lista geral (✅ = pediu a ida) no grupo.
  * Sem dia: tarde de hoje / madrugada de amanhã. Com dia: o dia de execução.
  */
 export const publicarListaGeral = (periodo: PeriodoDaLista) => async ({ parametro, ctx, responder }: ComandoAdmin): Promise<void> => {
@@ -78,7 +78,7 @@ export const publicarListaGeral = (periodo: PeriodoDaLista) => async ({ parametr
     return;
   }
   for (const lista of listas) avisos.noChat(ctx.grupos.principal, lista.texto, lista.mencoes);
-  await responder("LISTA GERAL", `📤 Listas de ida e volta enviadas no grupo dos motoristas (saem com 20 s de intervalo).`);
+  await responder("LISTA GERAL", `📤 Lista enviada no grupo dos motoristas.`);
 };
 
 /** @refazer_rotativa [dia] — gera de novo (ex.: depois de ativar/inativar motoristas). */

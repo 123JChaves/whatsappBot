@@ -8,6 +8,9 @@ import { ListaJoia } from "../models/ListaJoia";
 import { RotaAtribuida } from "../models/RotaAtribuida";
 import MotoristaService from "../service/MotoristaService";
 import verificarBot from "../middlewares/VerificarBot";
+import { autenticar } from "../middlewares/Autenticacao";
+import { autorizar } from "../middlewares/Autorizar.middleware";
+import { PermissoesDoSistema } from "../utils/dicionario-rbac/DicionarioRbac";
 import obterDataAlvoSemFuso from "../utils/helpers/ObterDataAlvo";
 import calcularMetaConfiguracao from "../utils/helpers/CalcularMetaConfiguracao";
 import formatarDataIsoPura from "../utils/formatters/formatarDataPorDia";
@@ -18,6 +21,9 @@ import { EscalaService } from "../service/whatsapp/EscalaService";
 import { eventBus, CanaisEventos } from "../infra/eventos/EventBus";
 
 const rotasWhatsApp = Router();
+
+// Todas as rotas do bot exigem login de gestor (JWT com GERENCIAR_ESCALA); o bot precisa estar conectado.
+rotasWhatsApp.use('/whatsapp', autenticar, autorizar(PermissoesDoSistema.USUARIO_GERENCIAR_ESCALA));
 
 /**
  * FUNÇÃO AUXILIAR: Resolve o objeto Date correto baseando-se no dia digitado,
@@ -1096,145 +1102,6 @@ rotasWhatsApp.post('/whatsapp/escala/rota-manual', verificarBot, async (req: Req
         });
 
         await AppDataSource.getRepository(RotaAtribuida).save(novaAtribuicao);
-        return res.status(200).json({ message: "Motorista alocado manualmente na rota com sucesso!" });
-
-    } catch (err: any) {
-        return res.status(500).json({ error: `Falha interna no servidor Express: ${err.message}` });
-    }
-});
-/**
- * URL: POST /whatsapp/escala/apoio-manual
- * 21.
- * TRAVA OPERACIONAL SUPREMA: Localiza a lista de joinhas e a posição real do motorista na data.
- * Se a posição humana dele estiver dentro do corte de plantonistas titulares, barra e aborta a gravação.
- */
-rotasWhatsApp.post('/whatsapp/escala/rota-manual', verificarBot, async (req: Request, res: Response) => {
-    let { whatsappId, listaId, rotaId } = req.body;
-
-    if (listaId === undefined || rotaId === undefined) {
-        return res.status(400).json({ error: "Os parâmetros 'listaId' e 'rotaId' são obrigatórios." });
-    }
-
-    try {
-        if (Array.isArray(whatsappId)) {
-            whatsappId = whatsappId.length > 0 ? String(whatsappId) : "";
-        } else if (whatsappId) {
-            whatsappId = String(whatsappId);
-        } else {
-            whatsappId = "";
-        }
-
-        const listaJoia = await AppDataSource.getRepository(ListaJoia).findOneBy({ id: Number(listaId) });
-        if (!listaJoia) return res.status(404).json({ error: "Lista de joinhas não encontrada." });
-
-        const rotaEspelho = await AppDataSource.getRepository(Rota).findOneBy({ id: Number(rotaId) });
-        if (!rotaEspelho) return res.status(404).json({ error: "Rota operacional não cadastrada." });
-
-        const dataListaBase = new Date(listaJoia.dia);
-        const diasAvanco = rotaEspelho.tipo_rota === 'ROTA_TARDE' ? 1 : 2;
-        
-        const dataGeracaoAlvo = new Date(
-            dataListaBase.getFullYear(),
-            dataListaBase.getMonth(),
-            dataListaBase.getDate() + diasAvanco,
-            12, 0, 0, 0
-        );
-        const dataGeracaoIsoPura = `${dataGeracaoAlvo.getFullYear()}-${String(dataGeracaoAlvo.getMonth() + 1).padStart(2, '0')}-${String(dataGeracaoAlvo.getDate()).padStart(2, '0')}`;
-
-        const repoAtrib = AppDataSource.getRepository(RotaAtribuida);
-
-        // 🔍 Busca se já existe uma atribuição gravada para esta vaga específica
-        let atribuicaoExistente = await repoAtrib.findOne({
-            where: {
-                listaJoia: { id: Number(listaId) },
-                rota: { id: Number(rotaId) },
-                dataGeracao: dataGeracaoIsoPura as any
-            },
-            relations: ["motorista"]
-        });
-
-        // 📋 1. FLUXO DE REMOÇÃO (UPDATE PARA NULL)
-        if (whatsappId.trim() === "") {
-            if (atribuicaoExistente) {
-                // UPDATE: Limpa o motorista mantendo a mesma linha física e liga a trava manual
-                atribuicaoExistente.motorista = null as any; 
-                atribuicaoExistente.ehApoioManual = true;
-                await repoAtrib.save(atribuicaoExistente);
-            } else {
-                // INSERT: Se a vaga operava em memória (id: null), cria a linha física com motorista NULL para trancar o robô
-                const listaRotaOperacional = await AppDataSource.getRepository(ListaRota).findOneBy({ 
-                    dataReferencia: dataGeracaoIsoPura as any, 
-                    tipo_lista: rotaEspelho.tipo_rota 
-                });
-
-                const novaTrava = repoAtrib.create({
-                    listaJoia,
-                    rota: rotaEspelho,
-                    listaRota: (listaRotaOperacional || undefined) as any,
-                    dataGeracao: dataGeracaoIsoPura as any,
-                    tipoAtribuicao: rotaEspelho.tipo_rota === 'ROTA_TARDE' ? 'APOIO' : 'ROTA',
-                    ehApoioManual: true
-                });
-                novaTrava.motorista = null as any; // Ignora a trava estrita do TypeScript para gravar NULL no MySQL
-
-                await repoAtrib.save(novaTrava);
-            }
-            return res.status(200).json({ message: "Vaga liberada com sucesso e persistida no painel!" });
-        }
-
-        // 📋 2. FLUXO DE ATRIBUIÇÃO/TROCA DE MOTORISTA (UPSERT)
-        const lidLimpo = whatsappId.replace(/:[0-9]+/, '').split('@');
-        const motorista = await MotoristaService.buscarPorLid(lidLimpo);
-        if (!motorista) return res.status(404).json({ error: "Motorista não cadastrado no sistema." });
-
-        if (motorista.podeFazerRota === false) {
-            return res.status(400).json({ 
-                error: `🚫 Operação Proibida: O motorista ${motorista.nome} está configurado como 'SÓ PLANTÃO' e não pode assumir rotas.` 
-            });
-        }
-
-        // Determina as categorias de intervenção manual
-        let tipoAtribuicaoFinal: "ROTA" | "APOIO" | "PLANTAO" = "ROTA";
-        let ehApoioManualFinal = false;
-
-        if (rotaEspelho.tipo_rota === 'ROTA_TARDE') {
-            const totalRotasTarde = await AppDataSource.getRepository(Rota).countBy({ tipo_rota: 'ROTA_TARDE' });
-            const numeroRotaAtual = rotaEspelho.ordem ? parseInt(rotaEspelho.ordem.replace(/[^0-9]/g, ''), 10) : 0;
-            
-            if (numeroRotaAtual === totalRotasTarde) {
-                tipoAtribuicaoFinal = "APOIO";
-                ehApoioManualFinal = true; 
-            }
-        } else if (rotaEspelho.tipo_rota === 'ROTA_MADRUGADA') {
-            ehApoioManualFinal = true;
-        }
-
-        if (atribuicaoExistente) {
-            // UPDATE: Modifica o motorista e as flags do registro existente sem consumir novos IDs
-            atribuicaoExistente.motorista = motorista;
-            atribuicaoExistente.tipoAtribuicao = tipoAtribuicaoFinal;
-            atribuicaoExistente.ehApoioManual = ehApoioManualFinal;
-            await repoAtrib.save(atribuicaoExistente);
-        } else {
-            // INSERT: Cria um novo registro estável caso a vaga ainda estivesse vazia
-            const listaRotaOperacional = await AppDataSource.getRepository(ListaRota).findOneBy({ 
-                dataReferencia: dataGeracaoIsoPura as any, 
-                tipo_lista: rotaEspelho.tipo_rota 
-            });
-
-            const novaAtribuicao = repoAtrib.create({
-                listaJoia,
-                motorista,
-                rota: rotaEspelho,
-                listaRota: (listaRotaOperacional || undefined) as any,
-                dataGeracao: dataGeracaoIsoPura as any, 
-                tipoAtribuicao: tipoAtribuicaoFinal,
-                ehApoioManual: ehApoioManualFinal 
-            });
-
-            await repoAtrib.save(novaAtribuicao);
-        }
-
         return res.status(200).json({ message: "Motorista alocado manualmente na rota com sucesso!" });
 
     } catch (err: any) {

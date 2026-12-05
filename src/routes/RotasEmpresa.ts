@@ -7,10 +7,10 @@ import { PermissoesDoSistema } from "../utils/dicionario-rbac/DicionarioRbac";
 
 const rotasEmpresa = Router();
 
-// Rota para listar todas as empresas: (Geralmente não precisa de upload no GET, mantido conforme seu original)
-rotasEmpresa.get('/empresas', 
-
-    realizarUpload.single('logo'),
+// Rota para listar todas as empresas:
+rotasEmpresa.get('/empresas',
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR),
     EmpresaController.listarEmpresas
 );
 
@@ -22,14 +22,16 @@ rotasEmpresa.get('/empresa/:id',
 );
 
 // Rota para mostrar uma empresa com todos os atributos:
-rotasEmpresa.get('/empresa/completa/:id', 
-
+rotasEmpresa.get('/empresa/completa/:id',
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR),
     EmpresaController.mostrarEmpresaIndividualCompleta
 );
 
 // Rota para mostrar uma empresa com a logo, sem funcionários:
-rotasEmpresa.get('/empresa/logo/:id', 
-
+rotasEmpresa.get('/empresa/logo/:id',
+    autenticar,
+    autorizar(PermissoesDoSistema.USUARIO_LISTAR),
     EmpresaController.mostrarEmpresaComALogo
 );
 

@@ -1,4 +1,5 @@
 import { AppDataSource } from "../../../data-source";
+import { mencionar } from "../../../utils/whatsapp/Mencoes";
 import { Passageiro } from "../../../models/Passageiro";
 import { SolicitacaoCorrida } from "../../../models/SolicitaçãoCorrida";
 import { CanaisEventos, eventBus } from "../../../infra/eventos/EventBus";
@@ -6,6 +7,7 @@ import { lidPuro } from "../../../utils/whatsapp/IdentificadoresWhatsApp";
 import { anoMesDoDiaFuturo, dataIso, diaMes, hojeEmSaoPaulo } from "../calendario/CalendarioOperacional";
 import { avisos } from "../../corridas/AvisosDeCorrida";
 import { push } from "../../corridas/PushDosMotoristas";
+import { tirarDasViagens } from "../../corridas/Viagens";
 import { corridaService } from "../../corridas/CorridaService";
 import { horarioParaTexto, PedidoDeCorrida } from "../../corridas/LeituraDoPedido";
 
@@ -26,7 +28,13 @@ export function dataDaViagem(dia: number, hoje: Date = hojeEmSaoPaulo()): Date {
 }
 
 /** Resposta para o grupo do passageiro (começa com *SOLICITAÇÃO* para o bot não reprocessar). */
-export async function atenderPedido(pedido: PedidoDeCorrida, autorLid: string, grupo: string): Promise<string> {
+/** Resposta ao passageiro no grupo, com as menções. */
+export interface RespostaAoPassageiro {
+  texto: string;
+  mencoes: string[];
+}
+
+export async function atenderPedido(pedido: PedidoDeCorrida, autorLid: string, grupo: string): Promise<RespostaAoPassageiro> {
   const passageiro = await buscarPassageiroAtivo(autorLid);
   if (!passageiro || !passageiro.rota) throw new PassageiroNaoEncontrado();
   await vincularLidSeAusente(passageiro, lidPuro(autorLid).trim());
@@ -37,7 +45,7 @@ export async function atenderPedido(pedido: PedidoDeCorrida, autorLid: string, g
     : cancelar(passageiro, pedido, data);
 }
 
-async function confirmar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: Date, grupo: string): Promise<string> {
+async function confirmar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: Date, grupo: string): Promise<RespostaAoPassageiro> {
   const repositorio = AppDataSource.getRepository(SolicitacaoCorrida);
   const chave = { passageiroId: passageiro.id, dataViagem: dataIso(data), tipoTurno: pedido.tipoTurno };
   const existente = await repositorio.findOneBy(chave);
@@ -45,6 +53,7 @@ async function confirmar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: 
   let id: number;
   if (existente) {
     // Pedido refeito: mantém a situação (disponível/assumida) e pede nova confirmação.
+    await tirarDasViagens([existente.id]);
     await repositorio.update({ id: existente.id }, pedidoAtual);
     id = existente.id;
   } else {
@@ -59,40 +68,50 @@ async function confirmar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: 
   if (atual) {
     avisos.paraPessoa(atual.motorista, avisoAoMotorista(atual.motorista.nome, corrida, "NOVA"));
     await push.paraMotorista(atual.motorista.id, { titulo: "🚐 Nova solicitação", corpo: `${passageiro.nome} · ${pedido.tipoTurno} ${diaMes(data)}${chegada}`, tela: "dia" });
-  } else if (corrida.situacao === "DISPONIVEL" && existente) {
-    avisos.paraOGrupoDosMotoristas(`ℹ️ A corrida disponível *#${corrida.id}* (${passageiro.nome}) foi atualizada: ${diaMes(data)}${chegada}.`);
   } else if (corrida.situacao === "DISPONIVEL") {
-    await corridaService.anunciarDisponiveis([corrida], "pedido novo numa rota liberada");
+    // Pedido de passageiro não publica nada no grupo dos motoristas (a lista geral sai só
+    // pelo horário agendado ou pelo admin): os motoristas são avisados só pelo push do app.
+    await push.paraTodos({
+      titulo: existente ? "ℹ️ Corrida disponível atualizada" : "🆓 Corrida disponível",
+      corpo: `${passageiro.nome} · ${pedido.tipoTurno} ${diaMes(data)}${chegada}`,
+      tela: "disponiveis",
+    });
   }
   await eventBus.publicar(CanaisEventos.SOLICITACAO_CRIADA, {
     corridaId: corrida.id, passageiroId: passageiro.id, dataViagem: dataIso(data), tipoTurno: pedido.tipoTurno, horario: pedido.horario,
   });
 
-  const motorista = atual ? `\n🚐 Motorista: *${atual.motorista.nome}*` : "\n🚐 Motorista: a definir";
-  return `*SOLICITAÇÃO*\n\n✅ Olá *${passageiro.nome}*, sua viagem de *${pedido.tipoTurno}* no dia *${diaMes(data)}*${chegada} foi *confirmada*!${motorista}`;
+  // Ainda não está confirmada: a confirmação sai no grupo quando o motorista confirma no app.
+  const mencoes: string[] = [];
+  return {
+    texto: `*SOLICITAÇÃO*\n\nOlá ${mencionar(passageiro, mencoes)}, sua solicitação de *${pedido.tipoTurno}*, dia *${diaMes(data)}*, foi recebida! A confirmação sai aqui quando o motorista confirmar.`,
+    mencoes,
+  };
 }
 
-async function cancelar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: Date): Promise<string> {
+async function cancelar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: Date): Promise<RespostaAoPassageiro> {
   const repositorio = AppDataSource.getRepository(SolicitacaoCorrida);
   const existente = await repositorio.findOneBy({ passageiroId: passageiro.id, dataViagem: dataIso(data), tipoTurno: pedido.tipoTurno });
   if (!existente) {
-    return `*SOLICITAÇÃO*\n\nℹ️ Olá *${passageiro.nome}*, não há viagem de *${pedido.tipoTurno}* no dia *${diaMes(data)}* para cancelar.`;
+    const mencoes: string[] = [];
+    return { texto: `*SOLICITAÇÃO*\n\nOlá ${mencionar(passageiro, mencoes)}, não há solicitação de *${pedido.tipoTurno}*, dia *${diaMes(data)}*, para cancelar.`, mencoes };
   }
 
   const corrida = await corridaService.buscar(existente.id);
   const atual = await corridaService.motoristaDaCorrida(corrida);
+  await tirarDasViagens([corrida.id]);
   await repositorio.delete({ id: corrida.id });
 
   if (atual) {
     avisos.paraPessoa(atual.motorista, avisoAoMotorista(atual.motorista.nome, corrida, "CANCELADA"));
     await push.paraMotorista(atual.motorista.id, { titulo: "🗑️ Solicitação cancelada", corpo: `${passageiro.nome} · ${pedido.tipoTurno} ${diaMes(data)}`, tela: "dia" });
   }
-  if (corrida.situacao === "DISPONIVEL") avisos.paraOGrupoDosMotoristas(`🗑️ A corrida disponível *#${corrida.id}* (${passageiro.nome}) foi cancelada pelo passageiro.`);
   await eventBus.publicar(CanaisEventos.SOLICITACAO_CANCELADA, {
     corridaId: corrida.id, passageiroId: passageiro.id, dataViagem: dataIso(data), tipoTurno: pedido.tipoTurno,
   });
 
-  return `*SOLICITAÇÃO*\n\n🗑️ Olá *${passageiro.nome}*, sua viagem de *${pedido.tipoTurno}* no dia *${diaMes(data)}* foi *cancelada*.`;
+  const mencoes: string[] = [];
+  return { texto: `*SOLICITAÇÃO*\n\nOlá ${mencionar(passageiro, mencoes)}, sua solicitação de *${pedido.tipoTurno}*, dia *${diaMes(data)}*, foi cancelada.`, mencoes };
 }
 
 /** Aviso no privado do motorista que atende a corrida. */

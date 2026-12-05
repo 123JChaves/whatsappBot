@@ -1,4 +1,6 @@
 import { AppDataSource } from "../../data-source";
+import { juntarNomes, plural, quantidade } from "../../utils/texto/Plural";
+import { mencionar } from "../../utils/whatsapp/Mencoes";
 import { Motorista } from "../../models/Motorista";
 import { SituacaoCorrida, SolicitacaoCorrida } from "../../models/SolicitaçãoCorrida";
 import { RotaLiberadaDia } from "../../models/RotaLiberadaDia";
@@ -9,7 +11,8 @@ import { dataIso, diaMes } from "../whatsapp/calendario/CalendarioOperacional";
 import { responsavelDoDiaService } from "../whatsapp/responsavel/ResponsavelDoDiaService";
 import { avisos } from "./AvisosDeCorrida";
 import { push } from "./PushDosMotoristas";
-import { horarioParaTexto } from "./LeituraDoPedido";
+import { garantirViagens, juntarNaPrimeira, moverParaViagem, separarEmNovaViagem, tirarDasViagens } from "./Viagens";
+import { horarioParaTexto, horarioValido } from "./LeituraDoPedido";
 
 export class ErroDeCorrida extends Error {}
 
@@ -46,9 +49,11 @@ export interface ResumoDaCorrida {
   avisada: boolean;
   /** Marcado no bloquinho: pediu, mas não estava no local. */
   naoCompareceu: boolean;
+  /** Viagem do motorista (rota realizada); null enquanto não confirmada. */
+  viagem: { id: number; numero: number } | null;
 }
 
-const RELACOES = ["passageiro", "passageiro.rota", "passageiro.endereco", "motorista"];
+const RELACOES = ["passageiro", "passageiro.rota", "passageiro.endereco", "motorista", "viagem"];
 
 function dataLocal(iso: string): Date {
   const [ano, mes, dia] = String(iso).slice(0, 10).split("-").map(Number);
@@ -106,6 +111,7 @@ export class CorridaService {
       horarioEmbarque: corrida.horarioEmbarque,
       avisada: !!atual && corrida.confirmadaPorId === atual.motorista.id && !!corrida.confirmacaoAvisadaEm,
       naoCompareceu: !!corrida.naoCompareceu,
+      viagem: corrida.viagem && atual && corrida.confirmadaPorId === atual.motorista.id ? { id: corrida.viagem.id, numero: corrida.viagem.numero } : null,
     };
   }
 
@@ -127,7 +133,7 @@ export class CorridaService {
     if (unicos.length === 0) throw new ErroDeCorrida("Escolha ao menos uma corrida.");
     const corridas = await this.repositorio.find({ where: { id: In(unicos) }, relations: RELACOES, order: { id: "ASC" } });
     const faltando = unicos.filter(id => !corridas.some(c => c.id === id));
-    if (faltando.length) throw new ErroDeCorrida(`Corrida ${faltando.map(id => `#${id}`).join(", ")} não encontrada.`);
+    if (faltando.length) throw new ErroDeCorrida(`${plural(faltando.length, "Corrida", "Corridas")} ${juntarNomes(faltando.map(id => `#${id}`))} ${plural(faltando.length, "não encontrada", "não encontradas")}.`);
     return corridas;
   }
 
@@ -135,24 +141,82 @@ export class CorridaService {
   async confirmar(ids: number[], motorista: Motorista): Promise<SolicitacaoCorrida[]> {
     const corridas = await this.buscarVarias(ids);
     await this.garantirQueSaoDele(corridas, motorista);
+    await this.registrarConfirmacao(corridas, motorista);
+    return this.buscarVarias(ids);
+  }
+
+  /**
+   * Marca as corridas como do motorista (sem avisar ninguém) e põe na viagem 1.
+   * No app não há mais botão "Confirmar": isso acontece ao assumir uma disponível,
+   * ao avisar no grupo e ao montar viagens.
+   */
+  private async registrarConfirmacao(corridas: SolicitacaoCorrida[], motorista: Motorista): Promise<void> {
     const novas = corridas.filter(c => c.confirmadaPorId !== motorista.id);
     if (novas.length) {
       await this.repositorio.update({ id: In(novas.map(c => c.id)) }, { confirmadaPorId: motorista.id, confirmadaEm: new Date() });
       await eventBus.publicar(CanaisEventos.CORRIDA_CONFIRMADA, { corridas: novas.map(c => c.id), motoristaId: motorista.id });
     }
+    await garantirViagens(motorista.id, await this.buscarVarias(corridas.map(c => c.id)));
+  }
+
+  /**
+   * Avisa no grupo dos passageiros as confirmações escolhidas, com o horário de embarque
+   * de cada passageiro (obrigatório na ida). Uma mensagem por grupo, dia e turno.
+   * horarios: corridaId → "03:20" (aceita 03h20, 3:20, 3h).
+   */
+  async avisarConfirmacao(ids: number[], motorista: Motorista, horarios: Map<number, string> = new Map()): Promise<SolicitacaoCorrida[]> {
+    const corridas = await this.buscarVarias(ids);
+    await this.garantirQueSaoDele(corridas, motorista);
+    for (const corrida of corridas) {
+      const informado = horarios.get(corrida.id);
+      const horario = informado ? horarioValido(informado) : corrida.horarioEmbarque;
+      if (informado && !horario) throw new ErroDeCorrida(`Horário inválido para ${corrida.passageiro.nome}. Use 03h20 ou 03:20.`);
+      if (corrida.tipoTurno === "IDA" && !horario) throw new ErroDeCorrida(`Informe o horário de embarque de ${corrida.passageiro.nome}.`);
+      corrida.horarioEmbarque = horario ?? null;
+    }
+    // Avisar no grupo é a confirmação para o passageiro: quem ainda não estava confirmado passa a estar.
+    await this.registrarConfirmacao(corridas, motorista);
+
+    for (const grupo of agruparParaOGrupo(corridas)) {
+      const mencoes: string[] = [];
+      const texto = textoDeConfirmacao(grupo, motorista, mencoes);
+      if (grupo[0].grupoWhatsApp) avisos.noChat(grupo[0].grupoWhatsApp, texto, [...new Set(mencoes)]);
+    }
+    const agora = new Date();
+    for (const corrida of corridas) {
+      await this.repositorio.update({ id: corrida.id }, {
+        confirmacaoAvisadaEm: agora,
+        horarioEmbarque: corrida.horarioEmbarque,
+        embarqueAvisadoEm: corrida.horarioEmbarque ? agora : null,
+      });
+    }
     return this.buscarVarias(ids);
   }
 
-  /** Avisa no grupo dos passageiros as confirmações escolhidas (uma mensagem por grupo, dia e turno). */
-  async avisarConfirmacao(ids: number[], motorista: Motorista): Promise<SolicitacaoCorrida[]> {
+  /** O motorista divide a própria rota: os escolhidos vão para uma nova viagem (outro horário). */
+  async separarViagem(ids: number[], motorista: Motorista): Promise<SolicitacaoCorrida[]> {
     const corridas = await this.buscarVarias(ids);
     await this.garantirQueSaoDele(corridas, motorista);
-    const semConfirmar = corridas.find(c => c.confirmadaPorId !== motorista.id);
-    if (semConfirmar) throw new ErroDeCorrida(`Confirme a corrida de ${semConfirmar.passageiro.nome} antes de avisar no grupo.`);
-    for (const grupo of agruparParaOGrupo(corridas)) {
-      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeConfirmacao(grupo, motorista.nome));
-    }
-    await this.repositorio.update({ id: In(corridas.map(c => c.id)) }, { confirmacaoAvisadaEm: new Date() });
+    await this.registrarConfirmacao(corridas, motorista);
+    await separarEmNovaViagem(motorista.id, corridas);
+    return this.buscarVarias(ids);
+  }
+
+  /** Compila: os escolhidos (podem ser de outras rotas) vão para uma viagem dele (máx. 4 endereços). */
+  async moverParaViagem(ids: number[], motorista: Motorista, viagemId: number): Promise<SolicitacaoCorrida[]> {
+    const corridas = await this.buscarVarias(ids);
+    await this.garantirQueSaoDele(corridas, motorista);
+    await this.registrarConfirmacao(corridas, motorista);
+    await moverParaViagem(motorista.id, corridas, viagemId);
+    return this.buscarVarias(ids);
+  }
+
+  /** Os escolhidos voltam para a viagem 1 da rota. */
+  async juntarViagem(ids: number[], motorista: Motorista): Promise<SolicitacaoCorrida[]> {
+    const corridas = await this.buscarVarias(ids);
+    await this.garantirQueSaoDele(corridas, motorista);
+    await this.registrarConfirmacao(corridas, motorista);
+    await juntarNaPrimeira(motorista.id, corridas);
     return this.buscarVarias(ids);
   }
 
@@ -195,6 +259,7 @@ export class CorridaService {
       }
     }
 
+    await tirarDasViagens(corridas.map(c => c.id));
     await this.repositorio.update({ id: In(corridas.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
     const liberadas = await this.buscarVarias(ids);
     const por = quem.tipo === "MOTORISTA" ? quem.motorista.nome : `administrador${quem.nome ? ` (${quem.nome})` : ""}`;
@@ -218,19 +283,20 @@ export class CorridaService {
           throw new ErroDeCorrida(`O administrador bloqueou o seu aceite na corrida #${id}.`);
         }
       }
-      await manager.update(SolicitacaoCorrida, { id: In(unicos) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
+      await tirarDasViagens(unicos, manager);
+      await manager.update(SolicitacaoCorrida, { id: In(unicos) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: motorista.id, confirmadaEm: new Date(), confirmacaoAvisadaEm: null });
     });
+    // Confirmar uma disponível = tirar a disponibilidade dos outros motoristas; já entra na viagem 1.
+    await garantirViagens(motorista.id, await this.buscarVarias(unicos));
 
     const assumidas = await this.buscarVarias(unicos);
     for (const grupo of agruparParaOGrupo(assumidas)) {
-      const nomes = grupo.map(c => `*${c.passageiro.nome}*`).join(", ");
-      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro),
-        `*SOLICITAÇÃO*\n\n🔁 Olá ${nomes}, a viagem de *${viagemDe(grupo[0])}* será feita pelo motorista *${motorista.nome}*.`);
+      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
     }
     avisos.paraOGrupoDosMotoristas(`✅ *${motorista.nome}* assumiu: ${assumidas.map(c => `#${c.id} (${c.passageiro.nome}, ${viagemDe(c)})`).join("; ")}.`);
     await eventBus.publicar(CanaisEventos.CORRIDA_ASSUMIDA, { corridas: unicos, motoristaId: motorista.id });
     if (opcoes.atribuidaPeloAdmin) {
-      await push.paraMotorista(motorista.id, { titulo: "Corrida atribuída a você", corpo: `${assumidas.map(c => c.passageiro.nome).join(", ")} · confirme no app`, tela: "dia" });
+      await push.paraMotorista(motorista.id, { titulo: plural(assumidas.length, "Corrida atribuída a você", "Corridas atribuídas a você"), corpo: `${juntarNomes(assumidas.map(c => c.passageiro.nome))} · avise no grupo pelo app`, tela: "dia" });
     }
     return assumidas;
   }
@@ -279,6 +345,7 @@ export class CorridaService {
     const daRota = await this.corridasDaRota(rotaId, data, tipoTurno);
     const deQuemLibera = daRota.filter(c => c.situacao === "NORMAL" || (c.situacao === "ASSUMIDA" && atual?.situacao === "ASSUMIDA" && c.motoristaId === atual.assumidaPorId));
     if (deQuemLibera.length) {
+      await tirarDasViagens(deQuemLibera.map(c => c.id));
       await this.repositorio.update({ id: In(deQuemLibera.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
     }
 
@@ -289,7 +356,7 @@ export class CorridaService {
     avisos.paraOGrupoDosMotoristas(texto);
     await avisos.paraOsAdministradores(texto);
     await eventBus.publicar(CanaisEventos.ROTA_LIBERADA, { rotaId, dataViagem: dataIso(data), tipoTurno, liberadaPorId });
-    await push.paraTodos({ titulo: `🆓 Rota disponível: ${(rota.ordem || "").trim()}`, corpo: `${tipoTurno} · ${diaMes(data)} · ${esperando.length} pedido(s) esperando`, tela: "disponiveis" }, liberadaPorId);
+    await push.paraTodos({ titulo: `Rota disponível: ${(rota.ordem || "").trim()}`, corpo: `${tipoTurno} · ${diaMes(data)} · ${quantidade(esperando.length, "pedido esperando", "pedidos esperando")}`, tela: "disponiveis" }, liberadaPorId);
     return (await this.rotaLiberada(rotaId, data, tipoTurno))!;
   }
 
@@ -309,6 +376,7 @@ export class CorridaService {
       const esperando = await manager.find(SolicitacaoCorrida, { where: { dataViagem, tipoTurno, situacao: "DISPONIVEL" }, relations: ["passageiro", "passageiro.rota"], lock: { mode: "pessimistic_write", tables: ["solicitacao_corrida"] } });
       const daRota = esperando.filter(c => c.passageiro?.rota?.id === rotaId && !(c.motoristasBloqueados || []).includes(motorista.id));
       if (daRota.length) {
+        await tirarDasViagens(daRota.map(c => c.id), manager);
         await manager.update(SolicitacaoCorrida, { id: In(daRota.map(c => c.id)) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
       }
       return daRota.map(c => c.id);
@@ -316,15 +384,13 @@ export class CorridaService {
 
     const corridas = assumidas.length ? await this.buscarVarias(assumidas) : [];
     for (const grupo of agruparParaOGrupo(corridas)) {
-      const nomes = grupo.map(c => `*${c.passageiro.nome}*`).join(", ");
-      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro),
-        `*SOLICITAÇÃO*\n\n🔁 Olá ${nomes}, a viagem de *${viagemDe(grupo[0])}* será feita pelo motorista *${motorista.nome}*.`);
+      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
     }
     const rota = await AppDataSource.getRepository(Rota).findOneByOrFail({ id: rotaId });
-    avisos.paraOGrupoDosMotoristas(`✅ *${motorista.nome}* assumiu a *${(rota.ordem || "").trim()}* (${tipoTurno} · ${diaMes(data)}) com ${corridas.length} pedido(s).`);
+    avisos.paraOGrupoDosMotoristas(`✅ *${motorista.nome}* assumiu a *${(rota.ordem || "").trim()}* (${tipoTurno} · ${diaMes(data)}) com ${quantidade(corridas.length, "pedido", "pedidos")}.`);
     await eventBus.publicar(CanaisEventos.ROTA_ASSUMIDA, { rotaId, dataViagem, tipoTurno, motoristaId: motorista.id, corridas: assumidas });
     if (opcoes.atribuidaPeloAdmin) {
-      await push.paraMotorista(motorista.id, { titulo: `${(rota.ordem || "").trim()} atribuída a você`, corpo: `${tipoTurno} · ${diaMes(data)} · ${corridas.length} pedido(s) para confirmar`, tela: "dia" });
+      await push.paraMotorista(motorista.id, { titulo: `${(rota.ordem || "").trim()} atribuída a você`, corpo: `${tipoTurno} · ${diaMes(data)} · ${quantidade(corridas.length, "pedido", "pedidos")} para confirmar`, tela: "dia" });
     }
     return corridas;
   }
@@ -356,6 +422,7 @@ export class CorridaService {
     }
     const bloqueado = corrida.motorista;
     const bloqueados = [...new Set([...(corrida.motoristasBloqueados || []), bloqueado.id])];
+    await tirarDasViagens([id]);
     await this.repositorio.update({ id }, { situacao: "DISPONIVEL", motoristaId: null, motoristasBloqueados: bloqueados, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
 
     const liberada = await this.buscar(id);
@@ -375,8 +442,7 @@ export class CorridaService {
     avisos.paraOGrupoDosMotoristas(texto);
     await avisos.paraOsAdministradores(texto);
     await eventBus.publicar(CanaisEventos.CORRIDA_DISPONIVEL, { corridas: corridas.map(c => c.id), motivo });
-    const nomes = corridas.map(c => c.passageiro.nome).join(", ");
-    await push.paraTodos({ titulo: corridas.length === 1 ? "🆓 Corrida disponível" : `🆓 ${corridas.length} corridas disponíveis`, corpo: `${nomes} · ${viagemDe(corridas[0])}`, tela: "disponiveis" }, quemCausou);
+    await push.paraTodos({ titulo: corridas.length === 1 ? "Corrida disponível" : `${corridas.length} corridas disponíveis`, corpo: `${juntarNomes(corridas.map(c => c.passageiro.nome))} · ${viagemDe(corridas[0])}`, tela: "disponiveis" }, quemCausou);
   }
 }
 
@@ -407,15 +473,38 @@ export function agruparParaOGrupo<T extends Pick<SolicitacaoCorrida, "grupoWhats
 }
 
 /** Anúncio no grupo dos passageiros quando o motorista confirma pelo app. */
-export function textoDeConfirmacao(corridas: SolicitacaoCorrida[], motorista: string): string {
-  const linhas = corridas.map(c => `✅ *${c.passageiro.nome}*${c.horarioDesejado ? ` — chegada ${horarioParaTexto(c.horarioDesejado)}` : ""}`);
-  return [
+export { juntarNomes };
+
+/** Aviso ao passageiro de que outro motorista fará a viagem (singular/plural). */
+export function textoDeNovoMotorista(corridas: SolicitacaoCorrida[], motorista: string): string {
+  const nomes = juntarNomes(corridas.map(c => `*${c.passageiro.nome}*`));
+  const varios = corridas.length > 1;
+  return `*SOLICITAÇÃO*\n\nOlá ${nomes}, a viagem de *${viagemDe(corridas[0])}* ${varios ? "de vocês " : ""}será feita pelo motorista *${motorista}*.`;
+}
+
+/**
+ * Confirmação no grupo dos passageiros, depois que o motorista confirma no app e define os embarques:
+ *   Olá A, B e C, a viagem de IDA, dia 05/12, de vocês foi confirmada!
+ *   Motorista: @M
+ *
+ *   🚨Embarques:
+ *   @A: 03h20
+ * Menções de verdade no motorista e nos embarques; os embarques em ordem de horário.
+ */
+export function textoDeConfirmacao(corridas: SolicitacaoCorrida[], motorista: Pick<Motorista, "nome" | "whatsAppLid" | "telefoneWhatsApp">, mencoes: string[]): string {
+  const ordenadas = [...corridas].sort((a, b) => (a.horarioEmbarque || "99").localeCompare(b.horarioEmbarque || "99"));
+  const varios = ordenadas.length > 1;
+  const linhas = [
     "*SOLICITAÇÃO*",
     "",
-    `🚐 O motorista *${motorista}* confirmou a viagem de *${viagemDe(corridas[0])}*:`,
-    "",
-    ...linhas,
-  ].join("\n");
+    `Olá ${juntarNomes(ordenadas.map(c => c.passageiro.nome))}, a viagem de *${ordenadas[0].tipoTurno}*, dia *${diaMes(dataLocal(ordenadas[0].dataViagem))}*, ${varios ? "de vocês " : ""}foi confirmada!`,
+    `Motorista: ${mencionar(motorista, mencoes)}`,
+  ];
+  const comEmbarque = ordenadas.filter(c => c.horarioEmbarque);
+  if (comEmbarque.length) {
+    linhas.push("", `🚨*${plural(comEmbarque.length, "Embarque", "Embarques")}:*`, ...comEmbarque.map(c => `${mencionar(c.passageiro, mencoes)}: ${horarioParaTexto(c.horarioEmbarque)}`));
+  }
+  return linhas.join("\n");
 }
 
 /** Anúncio da rota toda liberada (com os pedidos que já estão esperando). */
@@ -424,7 +513,7 @@ export function textoRotaDisponivel(rota: Pick<Rota, "ordem" | "nome">, data: Da
     `🆓 *ROTA DISPONÍVEL: ${(rota.ordem || "").trim()} - ${(rota.nome || "").trim()}*`,
     `🧭 ${tipoTurno} · 📅 ${diaMes(data)} · liberada por ${por}`,
     "",
-    esperando.length ? `Pedidos esperando motorista (${esperando.length}):` : "Nenhum pedido ainda. Os próximos ficam esperando quem assumir.",
+    esperando.length ? `${quantidade(esperando.length, "pedido esperando", "pedidos esperando")} motorista:` : "Nenhum pedido ainda. Os próximos ficam esperando quem assumir.",
     ...esperando.map(textoCorridaDisponivel),
     "",
     "Para assumir a rota: app dos motoristas.",

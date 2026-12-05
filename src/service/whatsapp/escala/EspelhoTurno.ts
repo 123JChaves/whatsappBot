@@ -1,7 +1,7 @@
 import { Rota } from "../../../models/Rota";
+import { mencionar } from "../../../utils/whatsapp/Mencoes";
 import { Motorista } from "../../../models/Motorista";
 import { Passageiro } from "../../../models/Passageiro";
-import { jidDoLid } from "../../../utils/whatsapp/IdentificadoresWhatsApp";
 
 /**
  * Formatação dos espelhos dos turnos ("🌅 Atendimento do turno da tarde" e
@@ -17,19 +17,20 @@ export interface ResultadoEspelho {
   mencoes: string[];
 }
 
-/** Nome do motorista na linha da rota: menção "@lid" quando houver LID. */
+/**
+ * Motorista na linha da rota: menção de verdade (LID, ou telefone para o próprio
+ * número do bot); sem LID nem telefone, o nome em negrito.
+ */
 export function identificacaoDoMotorista(motorista: Motorista | null | undefined, mencoes: string[]): string {
   if (!motorista) return SEM_MOTORISTA;
-  if (!motorista.whatsAppLid) return `*${motorista.nome}*`;
-  mencoes.push(jidDoLid(motorista.whatsAppLid));
-  return `@${motorista.whatsAppLid}`;
+  return mencionar(motorista, mencoes);
 }
 
 /** "🔸GI GROUP - ROTA 8 - Campelli/Novo Centro: 04h00/@lid" */
-export function linhaDaRota(rota: Rota, horario: string, identificacaoMotorista: string, sufixo = ""): string {
+export function linhaDaRota(rota: Rota, horario: string, identificacaoMotorista: string, sufixo = "", prefixoPadrao = PREFIXO_PADRAO): string {
   const empresas = rota.empresas || [];
   const nomesEmpresas = empresas.map(e => (e.nome || "").toUpperCase().trim()).join(" / ") || "EMPRESA";
-  const prefixo = (empresas[0] as { icone?: string } | undefined)?.icone || PREFIXO_PADRAO;
+  const prefixo = (empresas[0] as { icone?: string } | undefined)?.icone || prefixoPadrao;
   const identificador = (rota.ordem || "").trim();
   const trajeto = (rota.nome || "").trim();
   return `${prefixo}${nomesEmpresas} - ${identificador} - ${trajeto}: ${horario}${sufixo}/${identificacaoMotorista}`;

@@ -35,7 +35,7 @@ rotasBairro.put('/bairro/:id',
 );
 
 // Rota para excluir bairro:
-rotasBairro.delete('/delete/:id', 
+rotasBairro.delete('/bairro/:id', 
     autenticar,
     autorizar(PermissoesDoSistema.USUARIO_DELETAR),
     BairroController.deletarBairro

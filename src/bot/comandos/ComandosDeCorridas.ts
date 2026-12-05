@@ -1,4 +1,5 @@
 import { corridaService, ErroDeCorrida, ResumoDaCorrida } from "../../service/corridas/CorridaService";
+import { juntarNomes } from "../../utils/texto/Plural";
 import { horarioParaTexto } from "../../service/corridas/LeituraDoPedido";
 import { anoMesDoDiaFuturo, diaMes, hojeEmSaoPaulo, nomeDoDiaDaSemana } from "../../service/whatsapp/calendario/CalendarioOperacional";
 import { ComandoAdmin, diaValido } from "./ComandoAdmin";
@@ -42,7 +43,7 @@ export async function liberarCorridas({ parametro, responder }: ComandoAdmin): P
   }
   try {
     await corridaService.liberar(ids, { tipo: "ADMIN" });
-    await responder("🚐 CORRIDAS", `🆓 ${ids.map(id => `*#${id}*`).join(", ")} ${ids.length > 1 ? "ficaram disponíveis" : "ficou disponível"} para outros motoristas.`);
+    await responder("🚐 CORRIDAS", `🆓 ${juntarNomes(ids.map(id => `*#${id}*`))} ${ids.length > 1 ? "ficaram disponíveis" : "ficou disponível"} para outros motoristas.`);
   } catch (erro) {
     if (!(erro instanceof ErroDeCorrida)) console.error("[ERRO @liberar]", erro);
     await responder("ERRO", `❌ ${(erro as Error).message}`);

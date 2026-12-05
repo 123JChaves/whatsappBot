@@ -12,6 +12,7 @@ import { Mensageiro } from "./mensagens/Mensageiro";
 import { criarLoggerBaileys } from "./conexao/LoggerBaileys";
 import { TarefasAgendadas } from "./agendamentos/TarefasAgendadas";
 import { processarMensagens } from "./ProcessadorDeMensagens";
+import { definirIdentidadeDoBot } from "../utils/whatsapp/IdentidadeDoBot";
 import { FilaDeEnvio } from "../service/corridas/FilaDeEnvio";
 import { configurarAvisosDeCorrida } from "../service/corridas/AvisosDeCorrida";
 
@@ -88,6 +89,7 @@ export class WhatsAppController {
     this.reconectando = false;
     this.conectado = true;
     console.log("✅ WhatsApp conectado e pronto para uso via Socket Puro!");
+    definirIdentidadeDoBot(this.sock?.user as { id?: string; lid?: string } | undefined);
     this.sock?.ev.on("messages.upsert", ({ messages }) => processarMensagens(this.contexto, messages));
     this.tarefas.iniciar();
   }

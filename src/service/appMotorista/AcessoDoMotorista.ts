@@ -30,7 +30,7 @@ export function telefonesParaBusca(telefone: string): string[] {
   return digitos.startsWith("55") ? [digitos, digitos.slice(2)] : [digitos, `55${digitos}`];
 }
 
-export async function entrar(telefone: string, senha: string): Promise<{ token: string; motorista: { id: number; nome: string } }> {
+export async function entrar(telefone: string, senha: string): Promise<{ token: string; motorista: { id: number; nome: string; disponivel: boolean } }> {
   const opcoes = telefonesParaBusca(telefone);
   if (opcoes.length === 0 || !senha) throw new ErroDeAcesso("Informe o telefone e a senha.");
 
@@ -45,7 +45,7 @@ export async function entrar(telefone: string, senha: string): Promise<{ token: 
 
   const conteudo: TokenDoMotorista = { motoristaId: motorista.id, tipo: "MOTORISTA" };
   const token = jwt.sign(conteudo, segredo(), { expiresIn: VALIDADE_DO_TOKEN });
-  return { token, motorista: { id: motorista.id, nome: motorista.nome } };
+  return { token, motorista: { id: motorista.id, nome: motorista.nome, disponivel: motorista.disponivelNoApp !== false } };
 }
 
 export function lerToken(token: string): TokenDoMotorista {

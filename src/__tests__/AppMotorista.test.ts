@@ -1,5 +1,5 @@
 import { telefonesParaBusca } from "../service/appMotorista/AcessoDoMotorista";
-import { horarioValido, textoDeEmbarques } from "../service/appMotorista/Embarques";
+import { horarioValido } from "../service/appMotorista/Embarques";
 import { escalaDaCorrida, montarMeuDia } from "../service/appMotorista/PainelDoMotorista";
 import { mensagensDePush } from "../service/corridas/PushDosMotoristas";
 
@@ -28,25 +28,6 @@ describe("Embarques da ida", () => {
     expect(horarioValido("amanhã")).toBeNull();
   });
 
-  it("monta a mensagem do grupo em ordem de embarque, mencionando quem tem LID", () => {
-    const rota = { ordem: "ROTA 07", tipo_rota: "ROTA_MADRUGADA" };
-    const corrida = (id: number, nome: string, embarque: string, lid: string | null) => ({
-      id, tipoTurno: "IDA", dataViagem: "2026-12-04", horarioDesejado: "04:00", horarioEmbarque: embarque,
-      passageiro: { nome, whatsAppLid: lid, rota },
-    }) as any;
-    const texto = textoDeEmbarques([corrida(1, "Bia", "03:20", "222"), corrida(2, "Ana", "03:10", null)], "Carlos");
-    expect(texto.split("\n")).toEqual([
-      "🌌 *Atendimento IDA · 04/12* — ROTA 07",
-      "🚐 Motorista: *Carlos*",
-      "",
-      "✅ Ana (chegada 04h00)",
-      "✅ Bia (chegada 04h00)",
-      "",
-      "🚨*Embarques:*",
-      "*Ana* — 03h10",
-      "@222 — 03h20",
-    ]);
-  });
 });
 
 describe("Meu dia no app (pela escala do dia)", () => {
@@ -105,6 +86,8 @@ describe("Bloquinho de atendimento", () => {
     const rota = { ordem: "ROTA 11", nome: "Aeroporto/Centro/Guarujá", horario: "04h00", tipo_rota: "ROTA_MADRUGADA", empresas: [{ nome: "Employer", icone: "🔹" }], passageiros } as any;
     const mencoes: string[] = [];
     const texto = textoDoBloquinho(rota, new Date(2026, 11, 2), "IDA", { nome: "Juliano Chaves Baptista", whatsAppLid: "999" } as any, new Set([1, 3]), mencoes);
+    expect(textoDoBloquinho(rota, new Date(2026, 11, 2), "IDA", { nome: "J", whatsAppLid: "999" } as any, new Set([1]), [], 2).split("\n")[0])
+      .toBe("🌌 *Atendimento do turno da madrugada — Ida · Viagem 2:*");
     expect(texto.split("\n")).toEqual([
       "🌌 *Atendimento do turno da madrugada — Ida:*",
       "📅 *Execução:* Quarta-feira (02/12/2026)",
@@ -117,5 +100,81 @@ describe("Bloquinho de atendimento", () => {
       "4️⃣ Marcy Oliveira da Silva - Avenida Jorge Walter, 1169❌",
     ]);
     expect(mencoes).toEqual(["999@lid"]);
+  });
+});
+
+import { lerValor, montarRelatorio } from "../service/appMotorista/RelatorioDoMotorista";
+
+describe("Relatório do motorista (por viagem)", () => {
+  const rota = { ordem: "ROTA 7 ", tipo_rota: "ROTA_MADRUGADA" };
+  const viagem = (id: number, numero: number, dataViagem: string, valor: string | null, rotaId = 7) => ({ id, numero, dataViagem, tipoTurno: "IDA", rotaId, valor }) as any;
+  const corrida = (id: number, viagemId: number, nome: string, embarque: string | null = null) =>
+    ({ id, viagemId, passageiro: { nome, rota }, horarioEmbarque: embarque, naoCompareceu: false }) as any;
+
+  it("cada viagem tem o seu valor; rota dividida aparece duas vezes", () => {
+    const r = montarRelatorio("2026-12-01", "2026-12-31",
+      [viagem(1, 1, "2026-12-05", "80.00"), viagem(2, 2, "2026-12-05", "45.50"), viagem(3, 1, "2026-12-06", null)],
+      [corrida(10, 1, "Ana", "03:20"), corrida(11, 1, "Bia", "03:10"), corrida(12, 2, "Caio", "05:40"), corrida(13, 3, "Dani")]);
+    expect(r.dias.map(d => [d.data, d.total, d.viagens.map(v => [v.numero, v.dividida, v.valor, v.passageiros.map(p => p.nome)])])).toEqual([
+      ["2026-12-06", 0, [[1, false, null, ["Dani"]]]],
+      ["2026-12-05", 125.5, [[1, true, 80, ["Bia", "Ana"]], [2, true, 45.5, ["Caio"]]]],
+    ]);
+    expect([r.viagens, r.corridas, r.total, r.semValor]).toEqual([3, 4, 125.5, 1]);
+    expect(r.dias[1].viagens[0].rota).toBe("ROTA 7");
+  });
+
+  it("viagem sem passageiros não entra", () => {
+    expect(montarRelatorio("2026-12-01", "2026-12-31", [viagem(9, 1, "2026-12-05", "10.00")], []).viagens).toBe(0);
+  });
+
+  it("entende o valor digitado", () => {
+    expect(lerValor("25,50")).toBe(25.5);
+    expect(lerValor("R$ 1.234,56")).toBe(1234.56);
+    expect(lerValor("12.5")).toBe(12.5);
+    expect(lerValor("")).toBeNull();
+    expect(lerValor("abc")).toBeNaN();
+  });
+});
+
+import { textoDoBloquinhoCompilado } from "../service/appMotorista/Bloquinho";
+import { contarEnderecos } from "../service/corridas/Viagens";
+import { viagensDasCorridas } from "../service/appMotorista/PainelDoMotorista";
+
+describe("Viagem compilada (corridas de rotas diferentes)", () => {
+  const corrida = (id: number, nome: string, rota: string, embarque: string | null, chegada: string | null, endereco: string) => ({
+    id, passageiroId: id, horarioEmbarque: embarque, horarioDesejado: chegada, naoCompareceu: false,
+    passageiro: { id, nome, rota: { id: rota === "ROTA 7" ? 7 : 9, ordem: rota, tipo_rota: "ROTA_MADRUGADA" }, endereco: { nome: endereco, numero: "1" } },
+  }) as any;
+
+  it("bloquinho separa por horário e mostra a rota de cada passageiro", () => {
+    const mencoes: string[] = [];
+    const texto = textoDoBloquinhoCompilado(true, new Date(2026, 11, 6), "IDA", 1, { nome: "Felipe", whatsAppLid: "999" } as any, [
+      corrida(1, "Ana", "ROTA 7", "03:20", "04:00", "Rua A"),
+      corrida(2, "Caio", "ROTA 9", "04:10", "05:00", "Rua C"),
+      corrida(3, "Bia", "ROTA 9", "03:20", "04:00", "Rua B"),
+    ], mencoes);
+    expect(texto.split("\n")).toEqual([
+      "🌌 *Atendimento do turno da madrugada — Ida · Viagem 1 (compilada):*",
+      "📅 *Execução:* Domingo (06/12/2026)",
+      "🚐 *Motorista:* @999",
+      "",
+      "⏰ *03h20*",
+      "1️⃣ Ana - Rua A, 1✅ · ROTA 7",
+      "2️⃣ Bia - Rua B, 1✅ · ROTA 9",
+      "",
+      "⏰ *04h10*",
+      "3️⃣ Caio - Rua C, 1✅ · ROTA 9",
+    ]);
+  });
+
+  it("conta endereços (no máximo 4 por viagem)", () => {
+    expect(contarEnderecos([corrida(1, "A", "ROTA 7", null, null, "Rua A"), corrida(2, "B", "ROTA 9", null, null, "Rua A"), corrida(3, "C", "ROTA 9", null, null, "Rua C")])).toBe(2);
+  });
+
+  it("lista as viagens do motorista e marca as compiladas", () => {
+    const r = (id: number, rota: string, viagem: number, endereco: string) =>
+      ({ id, dataViagem: "2026-12-06", rota: { ordem: rota }, viagem: { id: viagem, numero: 1 }, passageiro: { id, endereco } }) as any;
+    expect(viagensDasCorridas([r(1, "ROTA 7", 50, "Rua A"), r(2, "ROTA 9", 50, "Rua B"), r(3, "ROTA 9", 51, "Rua C")]).map(v => [v.id, v.rotas, v.compilada, v.enderecos]))
+      .toEqual([[50, ["ROTA 7", "ROTA 9"], true, 2], [51, ["ROTA 9"], false, 1]]);
   });
 });

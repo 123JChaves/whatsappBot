@@ -1,4 +1,6 @@
 import MotoristaService from "../../service/MotoristaService";
+import { Motorista } from "../../models/Motorista";
+import { mencionar } from "../../utils/whatsapp/Mencoes";
 import { dataDoDiaDigitado } from "../../service/whatsapp/calendario/CalendarioOperacional";
 import { buscarListaPorIntervaloDoDia } from "../../service/whatsapp/escala/ConsultasEscala";
 import { ResultadoEspelho } from "../../service/whatsapp/escala/EspelhoTurno";
@@ -111,10 +113,10 @@ export async function notificarMotorista({ ctx, texto, lidMencionado, responder 
     const lid = motorista.whatsAppLid;
 
     const blocoTarde = soTarde || ambos
-      ? await blocoDoMotorista(() => ctx.escalaService.obterTextoPeriodoTarde(dia), lid, motorista.nome, "TARDE")
+      ? await blocoDoMotorista(() => ctx.escalaService.obterTextoPeriodoTarde(dia), motorista, "TARDE")
       : "";
     const blocoMadrugada = soMadrugada || ambos
-      ? await blocoDoMotorista(() => ctx.escalaService.obterTextoPeriodoMadrugada(dia), lid, motorista.nome, "MADRUGADA")
+      ? await blocoDoMotorista(() => ctx.escalaService.obterTextoPeriodoMadrugada(dia), motorista, "MADRUGADA")
       : "";
 
     if (!blocoTarde && !blocoMadrugada) {
@@ -146,12 +148,14 @@ export async function notificarMotorista({ ctx, texto, lidMencionado, responder 
 
 /** Recorta do espelho o bloco que menciona o motorista, trocando "@lid" pelo nome. */
 async function blocoDoMotorista(
-  espelho: () => Promise<ResultadoEspelho>, lid: string, nome: string, turno: string,
+  espelho: () => Promise<ResultadoEspelho>, motorista: Motorista, turno: string,
 ): Promise<string> {
   try {
     const { texto } = await espelho();
-    const bloco = texto.match(new RegExp(`([^\\n]*@${lid}[\\s\\S]*?)(?=\\n(?:${INICIO_DE_BLOCO})|$)`, "i"));
-    return bloco?.[1] ? bloco[1].replace(new RegExp(`@${lid}\\b`, "g"), `*${nome}*`).trim() : "";
+    // O motorista aparece no espelho com a mesma menção que mencionar() gera (LID, ou telefone se for o próprio bot).
+    const marca = mencionar(motorista, []).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\d)";
+    const bloco = texto.match(new RegExp(`([^\\n]*${marca}[\\s\\S]*?)(?=\\n(?:${INICIO_DE_BLOCO})|$)`, "i"));
+    return bloco?.[1] ? bloco[1].replace(new RegExp(marca, "g"), `*${motorista.nome}*`).trim() : "";
   } catch (erro) {
     console.warn(`[AVISO NOTIFICAÇÃO ${turno}]: `, (erro as Error).message);
     return "";

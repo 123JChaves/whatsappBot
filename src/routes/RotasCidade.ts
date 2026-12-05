@@ -35,7 +35,7 @@ rotasCidade.put('/cidade/:id',
 );
 
 // Rota para excluir cidade:
-rotasCidade.delete('/cidade', 
+rotasCidade.delete('/cidade/:id', 
     autenticar,
     autorizar(PermissoesDoSistema.USUARIO_DELETAR),
     CidadeController.deletarCidade

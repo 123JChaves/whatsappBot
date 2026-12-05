@@ -1,6 +1,7 @@
 import { AppDataSource } from "../../data-source";
 import { Administrador } from "../../models/Administrador";
 import { jidDoLid, jidDoTelefone } from "../../utils/whatsapp/IdentificadoresWhatsApp";
+import { ehOProprioBot, telefoneDoProprioBot } from "../../utils/whatsapp/IdentidadeDoBot";
 import { FilaDeEnvio } from "./FilaDeEnvio";
 
 /**
@@ -27,8 +28,13 @@ function enfileirar(destino: string, texto: string, mencoes?: string[]): void {
   configuracao.fila.enfileirar(destino, texto, mencoes);
 }
 
-/** JID de quem tem LID (preferido) ou telefone. */
+/**
+ * JID de quem tem LID (preferido) ou telefone. O próprio número do bot recebe pelo
+ * TELEFONE (chat "Você"): mensagem para o próprio LID não chega.
+ */
 export function jidDaPessoa(pessoa: { whatsAppLid?: string | null; whatsappLid?: string | null; telefoneWhatsApp?: string | null }): string | null {
+  const proprio = telefoneDoProprioBot();
+  if (proprio && ehOProprioBot({ whatsAppLid: pessoa.whatsAppLid ?? pessoa.whatsappLid, telefoneWhatsApp: pessoa.telefoneWhatsApp })) return jidDoTelefone(proprio);
   const lid = pessoa.whatsAppLid ?? pessoa.whatsappLid;
   if (lid && lid.trim()) return jidDoLid(lid.trim());
   const telefone = (pessoa.telefoneWhatsApp || "").replace(/\D/g, "");
@@ -49,6 +55,7 @@ export const avisos = {
   paraPessoa(pessoa: Parameters<typeof jidDaPessoa>[0], texto: string, mencoes?: string[]): void {
     const jid = jidDaPessoa(pessoa);
     if (jid) enfileirar(jid, texto, mencoes?.length ? mencoes : undefined);
+    else console.warn(`⚠️ [AVISO SEM DESTINO] ${(pessoa as { nome?: string }).nome ?? "pessoa"} não tem LID nem telefone: "${texto.split("\n")[0]}" não foi enviado.`);
   },
 
   /** No grupo do passageiro, mencionando-o (quando houver LID). */

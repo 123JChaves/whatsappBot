@@ -112,3 +112,28 @@ describe("Mensagens do WhatsApp", () => {
     expect(semCaracteresInvisiveis("​@tarde 4﻿")).toBe("@tarde 4");
   });
 });
+
+describe("Menção ao próprio número do bot", () => {
+  const { definirIdentidadeDoBot } = require("../utils/whatsapp/IdentidadeDoBot");
+  const { identificacaoDoMotorista } = require("../service/whatsapp/escala/EspelhoTurno");
+
+  it("o próprio bot é mencionado pelo telefone; os outros, pelo LID", () => {
+    definirIdentidadeDoBot({ id: "5544999990000:3@s.whatsapp.net", lid: "224132985807089:3@lid" });
+    const mencoes: string[] = [];
+    expect(identificacaoDoMotorista({ nome: "Juliano Chaves Baptista", whatsAppLid: "224132985807089" }, mencoes)).toBe("@5544999990000");
+    expect(identificacaoDoMotorista({ nome: "Carlos", whatsAppLid: "111" }, mencoes)).toBe("@111");
+    expect(mencoes).toEqual(["5544999990000@s.whatsapp.net", "111@lid"]);
+    definirIdentidadeDoBot(null);
+  });
+});
+
+describe("Menção de passageiro e motorista nas respostas", () => {
+  const { mencionar } = require("../utils/whatsapp/Mencoes");
+  it("LID vira menção; sem LID, menção pelo telefone; sem nenhum, nome em negrito sem @", () => {
+    const mencoes: string[] = [];
+    expect(mencionar({ nome: "Felipe Pacheco", whatsAppLid: "555" }, mencoes)).toBe("@555");
+    expect(mencionar({ nome: "Bia", whatsAppLid: null, telefoneWhatsApp: "44988887777" }, mencoes)).toBe("@5544988887777");
+    expect(mencionar({ nome: "Ana Lima", whatsAppLid: null }, mencoes)).toBe("*Ana Lima*");
+    expect(mencoes).toEqual(["555@lid", "5544988887777@s.whatsapp.net"]);
+  });
+});

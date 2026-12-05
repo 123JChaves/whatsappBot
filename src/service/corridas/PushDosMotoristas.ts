@@ -49,7 +49,7 @@ export function mensagensDePush(tokens: string[], push: Push): object[] {
 async function tokensDe(filtro: { ids?: number[]; exceto?: number | null }): Promise<string[]> {
   const consulta = AppDataSource.getRepository(Motorista).createQueryBuilder("m")
     .addSelect("m.expoPushToken")
-    .where("m.ativo = true AND m.expoPushToken IS NOT NULL");
+    .where("m.ativo = true AND m.disponivelNoApp = true AND m.expoPushToken IS NOT NULL");
   if (filtro.ids) consulta.andWhere("m.id IN (:...ids)", { ids: filtro.ids.length ? filtro.ids : [0] });
   if (filtro.exceto) consulta.andWhere("m.id <> :exceto", { exceto: filtro.exceto });
   return (await consulta.getMany()).map(m => m.expoPushToken!).filter(Boolean);
