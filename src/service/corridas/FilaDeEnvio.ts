@@ -6,10 +6,19 @@ import { WASocket } from "@whiskeysockets/baileys";
  */
 export const INTERVALO_ENTRE_MENSAGENS_MS = 20_000;
 
+/**
+ * Devolutivas aos comandos do grupo (@cadastro, @cadastrar, @solicitação, @cancelar):
+ * o registro no banco é imediato; a resposta sai 5 s depois do registro e com 5 s
+ * entre uma devolutiva e outra (todas na mesma fila).
+ */
+export const INTERVALO_DAS_DEVOLUTIVAS_MS = 5_000;
+
 interface MensagemNaFila {
   destino: string;
   texto: string;
   mencoes?: string[];
+  /** Momento a partir do qual pode sair (enfileirada + atraso inicial). */
+  prontaEm: number;
 }
 
 export class FilaDeEnvio {
@@ -22,12 +31,14 @@ export class FilaDeEnvio {
     private readonly intervaloMs = INTERVALO_ENTRE_MENSAGENS_MS,
     private readonly esperar = (ms: number) => new Promise<void>(r => setTimeout(r, ms)),
     private readonly agora = () => Date.now(),
+    /** Espera mínima entre entrar na fila e sair (0 = pode sair na hora, se o intervalo deixar). */
+    private readonly atrasoInicialMs = 0,
   ) {}
 
   /** Põe a mensagem na fila; ela sai respeitando o intervalo. */
   enfileirar(destino: string, texto: string, mencoes?: string[]): void {
     if (!destino) return;
-    this.fila.push({ destino, texto, mencoes });
+    this.fila.push({ destino, texto, mencoes, prontaEm: this.agora() + this.atrasoInicialMs });
     void this.processar();
   }
 
@@ -40,7 +51,7 @@ export class FilaDeEnvio {
     this.processando = true;
     try {
       while (this.fila.length > 0) {
-        const espera = this.ultimoEnvio + this.intervaloMs - this.agora();
+        const espera = Math.max(this.ultimoEnvio + this.intervaloMs, this.fila[0].prontaEm) - this.agora();
         if (espera > 0) await this.esperar(espera);
 
         const sock = this.socket();

@@ -149,20 +149,15 @@ const textoDoDia = (d: DiaDoTexto) => `${d.diaSemana} (${d.diaMes})`;
 /** Texto publicado no grupo dos motoristas às 16h00. */
 export function textoDaEscalaRotativa(datas: DatasDaEscala, linhas: LinhaDoTexto[]): string {
   const { execucaoTarde, execucaoMadrugada } = datas;
-  let texto = `📅 *Escala rotativa do dia ${datas.publicacao.diaMes}*\n`;
+  let texto = `📅 *Escala do dia ${datas.publicacao.diaMes}*\n`;
 
   // Só aparece a execução do turno que tem rotas cadastradas.
   if (execucaoTarde) texto += `🌅 *Execução:* Tarde de ${textoDoDia(execucaoTarde)}\n`;
   if (execucaoMadrugada) texto += `🌌 *Execução:* Madrugada de ${textoDoDia(execucaoMadrugada)}\n`;
 
   const bloco = (categoria: CategoriaRotativa) => linhas.filter(l => l.categoria === categoria);
-  const rota = bloco("ROTA").map(l => {
-    const rotas = [
-      execucaoTarde && l.rotaTarde ? `🌅 ${l.rotaTarde}` : "",
-      execucaoMadrugada && l.rotaMadrugada ? `🌌 ${l.rotaMadrugada}` : "",
-    ].filter(Boolean).join(" · ");
-    return `${l.posicao} ${l.nome}${rotas ? ` — ${rotas}` : ""}`;
-  });
+  // Quem está nas rotas aparece só com a posição e o nome (sem a rota nem o ícone do turno).
+  const rota = bloco("ROTA").map(l => `${l.posicao} ${l.nome}`);
   const backup = bloco("BACKUP").map(l => `${l.posicao} ${l.nome}`);
   const permanente = bloco("BACKUP_PERMANENTE").map(l => `• ${l.nome}`);
 

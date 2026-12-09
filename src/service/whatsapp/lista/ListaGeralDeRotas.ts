@@ -6,7 +6,7 @@ import { RotaLiberadaDia } from "../../../models/RotaLiberadaDia";
 import { SolicitacaoCorrida } from "../../../models/SolicitaçãoCorrida";
 import { dataIso, diaMesAno, nomeDoDiaDaSemana } from "../calendario/CalendarioOperacional";
 import { buscarRotasComPassageiros } from "../escala/ConsultasEscala";
-import { identificacaoDoMotorista, linhaDaRota, ordenarPorEmbarque, SEM_MOTORISTA } from "../escala/EspelhoTurno";
+import { iconeDaRota, iconesDasEmpresas, identificacaoDoMotorista, linhaDaRota, ordenarPorEmbarque, SEM_MOTORISTA } from "../escala/EspelhoTurno";
 import { compararRotasParaEspelho } from "../escala/RegrasEscala";
 import { responsavelDoDiaService } from "../responsavel/ResponsavelDoDiaService";
 
@@ -55,9 +55,10 @@ export function textoDaLista(
   marcas: Map<number, MarcaDoPassageiro>,
   mencoes: string[],
 ): string {
+  const icones = iconesDasEmpresas(rotas.map(r => r.rota));
   const blocos = rotas.map(({ rota, motorista, liberada }) => {
     const quem = liberada ? "🆓 _(rota liberada)_" : motorista ? identificacaoDoMotorista(motorista, mencoes) : SEM_MOTORISTA;
-    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO[periodo], quem, "", ""); // sem o 📌
+    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO[periodo], quem, "", iconeDaRota(rota, icones)); // 🔸/🔹 por empresa, sem o 📌
     const passageiros = ordenarPorEmbarque(rota.passageiros || []);
     const linhas = passageiros.length === 0
       ? ["_(Sem passageiros vinculados)_"]
@@ -99,11 +100,22 @@ async function marcasDoDia(rotas: Rota[], execucao: Date, tipoTurno: Turno): Pro
   const corridas = await AppDataSource.getRepository(SolicitacaoCorrida).find({
     where: { passageiroId: In(ids), dataViagem: dataIso(execucao), tipoTurno }, relations: ["motorista"],
   });
-  for (const c of corridas) {
-    const observacao = c.situacao === "DISPONIVEL" ? "🆓" : c.situacao === "ASSUMIDA" && c.motorista ? `🔁 ${c.motorista.nome}` : "";
-    marcas.set(c.passageiroId, { pediu: !c.naoCompareceu, observacao });
-  }
+  for (const c of corridas) marcas.set(c.passageiroId, marcaDaCorrida(c));
   return marcas;
+}
+
+/**
+ * ✅ só para quem PEDIU: corrida criada pelo admin para quem não pediu (atribuição sem
+ * solicitação) e quem não estava no local ficam ❌. Puro, para os testes.
+ */
+export function marcaDaCorrida(
+  c: Pick<SolicitacaoCorrida, "situacao" | "naoCompareceu" | "criadaPeloAdmin"> & { motorista?: { nome: string } | null },
+): MarcaDoPassageiro {
+  if (c.situacao === "NAO_ATENDIDA") return { pediu: false, observacao: "🚫 não atendida" };
+  const observacao = c.situacao === "DISPONIVEL" ? "🆓"
+    : c.situacao === "ASSUMIDA" && c.motorista ? `🔁 ${c.motorista.nome}`
+    : c.situacao === "ATENDIDA_CENTRAL" ? "🏢 Central" : "";
+  return { pediu: !c.naoCompareceu && !c.criadaPeloAdmin, observacao };
 }
 
 /** Dia de execução padrão: tarde = hoje; madrugada = amanhã (publicada na véspera). */

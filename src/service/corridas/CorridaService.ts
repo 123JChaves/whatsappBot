@@ -2,14 +2,14 @@ import { AppDataSource } from "../../data-source";
 import { juntarNomes, plural, quantidade } from "../../utils/texto/Plural";
 import { mencionar } from "../../utils/whatsapp/Mencoes";
 import { Motorista } from "../../models/Motorista";
-import { SituacaoCorrida, SolicitacaoCorrida } from "../../models/SolicitaçãoCorrida";
+import { DesfechoDoAdmin, ehDesfechoDoAdmin, SituacaoCorrida, SolicitacaoCorrida } from "../../models/SolicitaçãoCorrida";
 import { RotaLiberadaDia } from "../../models/RotaLiberadaDia";
 import { Rota } from "../../models/Rota";
 import { CanaisEventos, eventBus } from "../../infra/eventos/EventBus";
 import { In } from "typeorm";
 import { dataIso, diaMes } from "../whatsapp/calendario/CalendarioOperacional";
 import { responsavelDoDiaService } from "../whatsapp/responsavel/ResponsavelDoDiaService";
-import { avisos } from "./AvisosDeCorrida";
+import { avisos, avisosDoMotorista, avisosNosGrupos } from "./AvisosDeCorrida";
 import { push } from "./PushDosMotoristas";
 import { garantirViagens, juntarNaPrimeira, moverParaViagem, separarEmNovaViagem, tirarDasViagens } from "./Viagens";
 import { horarioParaTexto, horarioValido } from "./LeituraDoPedido";
@@ -49,6 +49,10 @@ export interface ResumoDaCorrida {
   avisada: boolean;
   /** Marcado no bloquinho: pediu, mas não estava no local. */
   naoCompareceu: boolean;
+  /** Rota em que o admin compilou a corrida (null = da própria rota ou avulsa). */
+  compiladaNaRotaId: number | null;
+  /** Corrida criada pelo admin sem o passageiro ter pedido. */
+  criadaPeloAdmin: boolean;
   /** Viagem do motorista (rota realizada); null enquanto não confirmada. */
   viagem: { id: number; numero: number } | null;
 }
@@ -76,7 +80,7 @@ export class CorridaService {
   /** Motorista que atende a corrida agora (null quando está disponível ou sem responsável). */
   async motoristaDaCorrida(corrida: SolicitacaoCorrida): Promise<{ motorista: Motorista; origem: ResumoDaCorrida["origemDoMotorista"] } | null> {
     if (corrida.situacao === "ASSUMIDA" && corrida.motorista) return { motorista: corrida.motorista, origem: "SPLIT" };
-    if (corrida.situacao === "DISPONIVEL" || !corrida.passageiro?.rota) return null;
+    if (corrida.situacao === "DISPONIVEL" || ehDesfechoDoAdmin(corrida.situacao) || !corrida.passageiro?.rota) return null;
     const responsavel = await responsavelDoDiaService.daRota(corrida.passageiro.rota.id, dataLocal(corrida.dataViagem));
     return responsavel ? { motorista: responsavel.motorista, origem: responsavel.origem } : null;
   }
@@ -111,6 +115,8 @@ export class CorridaService {
       horarioEmbarque: corrida.horarioEmbarque,
       avisada: !!atual && corrida.confirmadaPorId === atual.motorista.id && !!corrida.confirmacaoAvisadaEm,
       naoCompareceu: !!corrida.naoCompareceu,
+      compiladaNaRotaId: corrida.compiladaNaRotaId ?? null,
+      criadaPeloAdmin: !!corrida.criadaPeloAdmin,
       viagem: corrida.viagem && atual && corrida.confirmadaPorId === atual.motorista.id ? { id: corrida.viagem.id, numero: corrida.viagem.numero } : null,
     };
   }
@@ -180,7 +186,7 @@ export class CorridaService {
     for (const grupo of agruparParaOGrupo(corridas)) {
       const mencoes: string[] = [];
       const texto = textoDeConfirmacao(grupo, motorista, mencoes);
-      if (grupo[0].grupoWhatsApp) avisos.noChat(grupo[0].grupoWhatsApp, texto, [...new Set(mencoes)]);
+      if (grupo[0].grupoWhatsApp) avisosDoMotorista.noChat(grupo[0].grupoWhatsApp, texto, [...new Set(mencoes)]);
     }
     const agora = new Date();
     for (const corrida of corridas) {
@@ -259,12 +265,66 @@ export class CorridaService {
       }
     }
 
-    await tirarDasViagens(corridas.map(c => c.id));
-    await this.repositorio.update({ id: In(corridas.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
-    const liberadas = await this.buscarVarias(ids);
+    // Ida e volta do passageiro andam juntas: libera também o outro turno, se for do mesmo motorista.
+    const todas = [...corridas, ...(await this.paresDoMesmoMotorista(corridas))];
+    await tirarDasViagens(todas.map(c => c.id));
+    await this.repositorio.update({ id: In(todas.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false });
+    const liberadas = await this.buscarVarias(todas.map(c => c.id));
     const por = quem.tipo === "MOTORISTA" ? quem.motorista.nome : `administrador${quem.nome ? ` (${quem.nome})` : ""}`;
     await this.anunciarDisponiveis(liberadas, `${rotaToda ? "rota toda liberada" : "liberada"} por ${por}`, quem.tipo === "MOTORISTA" ? quem.motorista.id : null);
     return liberadas;
+  }
+
+  /** A corrida do outro turno (ida ↔ volta) do mesmo passageiro e dia. */
+  private async parDaCorrida(corrida: Pick<SolicitacaoCorrida, "passageiroId" | "dataViagem" | "tipoTurno">): Promise<SolicitacaoCorrida | null> {
+    return this.repositorio.findOne({
+      where: { passageiroId: corrida.passageiroId, dataViagem: String(corrida.dataViagem).slice(0, 10), tipoTurno: outroTurno(corrida.tipoTurno) },
+      relations: RELACOES,
+    });
+  }
+
+  /**
+   * Pares (outro turno) que estão com o mesmo motorista das corridas escolhidas:
+   * quem faz a ida do passageiro faz a volta, então liberar uma libera a outra.
+   */
+  private async paresDoMesmoMotorista(corridas: SolicitacaoCorrida[]): Promise<SolicitacaoCorrida[]> {
+    const ids = new Set(corridas.map(c => c.id));
+    const pares: SolicitacaoCorrida[] = [];
+    for (const corrida of corridas) {
+      const par = await this.parDaCorrida(corrida);
+      if (!par || ids.has(par.id) || par.situacao === "DISPONIVEL" || ehDesfechoDoAdmin(par.situacao)) continue;
+      const [deQuem, doPar] = [await this.motoristaDaCorrida(corrida), await this.motoristaDaCorrida(par)];
+      if (deQuem?.motorista.id !== doPar?.motorista.id) continue;
+      ids.add(par.id);
+      pares.push(par);
+    }
+    return pares;
+  }
+
+  /**
+   * O admin encerra a corrida com um desfecho: "Atendida pela Central" (nenhum motorista
+   * cadastrado atendeu) ou "Solicitação não atendida" (o passageiro desistiu). A corrida sai
+   * do motorista, das disponíveis, das viagens e do relatório; quem atendia recebe um push.
+   * Para reabrir, o admin usa "Liberar" (volta a ficar disponível).
+   */
+  async marcarDesfecho(id: number, desfecho: DesfechoDoAdmin, admin?: string): Promise<SolicitacaoCorrida> {
+    if (!ehDesfechoDoAdmin(desfecho)) throw new ErroDeCorrida("Desfecho inválido. Use ATENDIDA_CENTRAL ou NAO_ATENDIDA.");
+    const corrida = await this.buscar(id);
+    if (corrida.situacao === desfecho) return corrida;
+    const anterior = await this.motoristaDaCorrida(corrida);
+
+    await tirarDasViagens([id]);
+    await this.repositorio.update({ id }, {
+      situacao: desfecho, motoristaId: null, confirmadaPorId: null, confirmadaEm: null,
+      confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false, horarioEmbarque: null, embarqueAvisadoEm: null, naoCompareceu: false,
+    });
+
+    const rotulo = desfecho === "ATENDIDA_CENTRAL" ? "atendida pela Central" : "marcada como não atendida";
+    if (anterior) {
+      await push.paraMotorista(anterior.motorista.id, { titulo: `Corrida ${rotulo}`, corpo: `${corrida.passageiro.nome} · ${viagemDe(corrida)}`, tela: "dia" });
+    }
+    await eventBus.publicar(CanaisEventos.CORRIDA_DESFECHO_DO_ADMIN, { corridaId: id, desfecho, motoristaAnteriorId: anterior?.motorista.id ?? null, admin: admin ?? null });
+    return this.buscar(id);
   }
 
   /** O primeiro motorista ativo que assumir leva (uma ou várias corridas de uma vez). */
@@ -283,17 +343,27 @@ export class CorridaService {
           throw new ErroDeCorrida(`O administrador bloqueou o seu aceite na corrida #${id}.`);
         }
       }
+      // Quem assume a ida do passageiro assume a volta (e vice-versa), se o outro turno estiver disponível.
+      const pares = await manager.find(SolicitacaoCorrida, {
+        where: { passageiroId: In(corridas.map(c => c.passageiroId)), situacao: "DISPONIVEL" },
+        lock: { mode: "pessimistic_write" },
+      });
+      for (const par of pares) {
+        const dela = corridas.find(c => c.passageiroId === par.passageiroId && String(c.dataViagem).slice(0, 10) === String(par.dataViagem).slice(0, 10) && c.tipoTurno !== par.tipoTurno);
+        if (dela && !unicos.includes(par.id) && !(par.motoristasBloqueados || []).includes(motorista.id)) unicos.push(par.id);
+      }
       await tirarDasViagens(unicos, manager);
-      await manager.update(SolicitacaoCorrida, { id: In(unicos) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: motorista.id, confirmadaEm: new Date(), confirmacaoAvisadaEm: null });
+      await manager.update(SolicitacaoCorrida, { id: In(unicos) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: motorista.id, confirmadaEm: new Date(), confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false });
     });
     // Confirmar uma disponível = tirar a disponibilidade dos outros motoristas; já entra na viagem 1.
     await garantirViagens(motorista.id, await this.buscarVarias(unicos));
 
     const assumidas = await this.buscarVarias(unicos);
+    const nosGrupos = avisosNosGrupos(!opcoes.atribuidaPeloAdmin);
     for (const grupo of agruparParaOGrupo(assumidas)) {
-      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
+      nosGrupos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
     }
-    avisos.paraOGrupoDosMotoristas(`✅ *${motorista.nome}* assumiu: ${assumidas.map(c => `#${c.id} (${c.passageiro.nome}, ${viagemDe(c)})`).join("; ")}.`);
+    // Corrida assumida não é anunciada no grupo dos motoristas (só os passageiros e o push).
     await eventBus.publicar(CanaisEventos.CORRIDA_ASSUMIDA, { corridas: unicos, motoristaId: motorista.id });
     if (opcoes.atribuidaPeloAdmin) {
       await push.paraMotorista(motorista.id, { titulo: plural(assumidas.length, "Corrida atribuída a você", "Corridas atribuídas a você"), corpo: `${juntarNomes(assumidas.map(c => c.passageiro.nome))} · avise no grupo pelo app`, tela: "dia" });
@@ -310,10 +380,16 @@ export class CorridaService {
   }
 
   /**
-   * Situação de um pedido novo: rota liberada → fica disponível (não vai para quem liberou);
-   * rota assumida → já vai para quem assumiu.
+   * Situação de um pedido novo. Primeiro o outro turno do mesmo passageiro e dia (quem faz a
+   * ida faz a volta): se ele foi assumido por alguém, o pedido já vai para essa pessoa; se está
+   * disponível, este também fica. Depois a rota: liberada → disponível; assumida → quem assumiu.
    */
-  async situacaoDoPedidoNovo(rotaId: number | undefined, data: Date, tipoTurno: Turno): Promise<Pick<SolicitacaoCorrida, "situacao" | "motoristaId">> {
+  async situacaoDoPedidoNovo(rotaId: number | undefined, data: Date, tipoTurno: Turno, passageiroId?: number): Promise<Pick<SolicitacaoCorrida, "situacao" | "motoristaId">> {
+    if (passageiroId) {
+      const par = await this.repositorio.findOneBy({ passageiroId, dataViagem: dataIso(data), tipoTurno: outroTurno(tipoTurno) });
+      if (par?.situacao === "ASSUMIDA" && par.motoristaId) return { situacao: "ASSUMIDA", motoristaId: par.motoristaId };
+      if (par?.situacao === "DISPONIVEL") return { situacao: "DISPONIVEL", motoristaId: null };
+    }
     const liberada = rotaId ? await this.rotaLiberada(rotaId, data, tipoTurno) : null;
     if (liberada?.situacao === "LIBERADA") return { situacao: "DISPONIVEL", motoristaId: null };
     if (liberada?.situacao === "ASSUMIDA" && liberada.assumidaPorId) return { situacao: "ASSUMIDA", motoristaId: liberada.assumidaPorId };
@@ -321,43 +397,60 @@ export class CorridaService {
   }
 
   /**
-   * O motorista responsável (ou quem assumiu a rota, ou o admin) abre mão da rota toda no dia e turno,
-   * mesmo antes de chegar pedido. Os pedidos atuais e os que chegarem ficam disponíveis.
+   * O motorista responsável (ou quem assumiu a rota, ou o admin) abre mão da rota toda no dia,
+   * mesmo antes de chegar pedido: IDA e VOLTA juntas (quem faz a ida faz a volta). O turno pedido
+   * precisa poder ser liberado; o outro vai junto quando for do mesmo motorista e ainda não estiver
+   * liberado. Os pedidos atuais e os que chegarem ficam disponíveis.
    */
   async liberarRota(rotaId: number, data: Date, tipoTurno: Turno, quem: QuemPede): Promise<RotaLiberadaDia> {
+    const turnos: Turno[] = [tipoTurno];
+    await this.validarLiberacaoDaRota(rotaId, data, tipoTurno, quem);
+    try {
+      await this.validarLiberacaoDaRota(rotaId, data, outroTurno(tipoTurno), quem);
+      turnos.push(outroTurno(tipoTurno));
+    } catch (erro) {
+      if (!(erro instanceof ErroDeCorrida)) throw erro; // o outro turno já está liberado ou é de outra pessoa
+    }
+
+    const liberadaPorId = quem.tipo === "MOTORISTA" ? quem.motorista.id : null;
+    const esperando: SolicitacaoCorrida[] = [];
+    for (const turno of turnos) {
+      const atual = await this.rotaLiberada(rotaId, data, turno);
+      await this.rotasLiberadas.upsert(
+        { rotaId, dataViagem: dataIso(data), tipoTurno: turno, situacao: "LIBERADA", liberadaPorId, assumidaPorId: null },
+        ["rotaId", "dataViagem", "tipoTurno"],
+      );
+      // Pedidos que eram de quem libera (pela rota ou porque assumiu a rota) ficam disponíveis.
+      const daRota = await this.corridasDaRota(rotaId, data, turno);
+      const deQuemLibera = daRota.filter(c => c.situacao === "NORMAL" || (c.situacao === "ASSUMIDA" && atual?.situacao === "ASSUMIDA" && c.motoristaId === atual.assumidaPorId));
+      if (deQuemLibera.length) {
+        await tirarDasViagens(deQuemLibera.map(c => c.id));
+        await this.repositorio.update({ id: In(deQuemLibera.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false });
+      }
+      esperando.push(...(await this.corridasDaRota(rotaId, data, turno)).filter(c => c.situacao === "DISPONIVEL"));
+      await eventBus.publicar(CanaisEventos.ROTA_LIBERADA, { rotaId, dataViagem: dataIso(data), tipoTurno: turno, liberadaPorId });
+    }
+
+    const rota = await AppDataSource.getRepository(Rota).findOneByOrFail({ id: rotaId });
+    const por = quem.tipo === "MOTORISTA" ? quem.motorista.nome : `administrador${quem.nome ? ` (${quem.nome})` : ""}`;
+    const rotulo = rotuloDosTurnos(turnos);
+    const texto = textoRotaDisponivel(rota, data, rotulo, por, esperando);
+    // Rota livre não é anunciada no grupo dos motoristas: só administradores (privado) e push no app.
+    await avisos.paraOsAdministradores(texto);
+    await push.paraTodos({ titulo: `Rota disponível: ${(rota.ordem || "").trim()}`, corpo: `${rotulo} · ${diaMes(data)} · ${quantidade(esperando.length, "pedido esperando", "pedidos esperando")}`, tela: "disponiveis" }, liberadaPorId);
+    return (await this.rotaLiberada(rotaId, data, tipoTurno))!;
+  }
+
+  /** Confere se quem pede pode liberar a rota naquele turno (lança ErroDeCorrida se não). */
+  private async validarLiberacaoDaRota(rotaId: number, data: Date, tipoTurno: Turno, quem: QuemPede): Promise<void> {
     const atual = await this.rotaLiberada(rotaId, data, tipoTurno);
     if (atual?.situacao === "LIBERADA") throw new ErroDeCorrida("Essa rota já está liberada neste dia.");
-
     if (quem.tipo === "MOTORISTA") {
       const dono = atual?.situacao === "ASSUMIDA"
         ? atual.assumidaPorId
         : (await responsavelDoDiaService.daRota(rotaId, data))?.motorista.id;
       if (dono !== quem.motorista.id) throw new ErroDeCorrida("Você não é o motorista dessa rota neste dia.");
     }
-
-    const liberadaPorId = quem.tipo === "MOTORISTA" ? quem.motorista.id : null;
-    await this.rotasLiberadas.upsert(
-      { rotaId, dataViagem: dataIso(data), tipoTurno, situacao: "LIBERADA", liberadaPorId, assumidaPorId: null },
-      ["rotaId", "dataViagem", "tipoTurno"],
-    );
-
-    // Pedidos que eram de quem libera (pela rota ou porque assumiu a rota) ficam disponíveis.
-    const daRota = await this.corridasDaRota(rotaId, data, tipoTurno);
-    const deQuemLibera = daRota.filter(c => c.situacao === "NORMAL" || (c.situacao === "ASSUMIDA" && atual?.situacao === "ASSUMIDA" && c.motoristaId === atual.assumidaPorId));
-    if (deQuemLibera.length) {
-      await tirarDasViagens(deQuemLibera.map(c => c.id));
-      await this.repositorio.update({ id: In(deQuemLibera.map(c => c.id)) }, { situacao: "DISPONIVEL", motoristaId: null, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
-    }
-
-    const rota = await AppDataSource.getRepository(Rota).findOneByOrFail({ id: rotaId });
-    const por = quem.tipo === "MOTORISTA" ? quem.motorista.nome : `administrador${quem.nome ? ` (${quem.nome})` : ""}`;
-    const esperando = (await this.corridasDaRota(rotaId, data, tipoTurno)).filter(c => c.situacao === "DISPONIVEL");
-    const texto = textoRotaDisponivel(rota, data, tipoTurno, por, esperando);
-    avisos.paraOGrupoDosMotoristas(texto);
-    await avisos.paraOsAdministradores(texto);
-    await eventBus.publicar(CanaisEventos.ROTA_LIBERADA, { rotaId, dataViagem: dataIso(data), tipoTurno, liberadaPorId });
-    await push.paraTodos({ titulo: `Rota disponível: ${(rota.ordem || "").trim()}`, corpo: `${tipoTurno} · ${diaMes(data)} · ${quantidade(esperando.length, "pedido esperando", "pedidos esperando")}`, tela: "disponiveis" }, liberadaPorId);
-    return (await this.rotaLiberada(rotaId, data, tipoTurno))!;
   }
 
   /**
@@ -368,29 +461,43 @@ export class CorridaService {
     if (!motorista.ativo) throw new ErroDeCorrida("Motorista inativo não pode assumir rotas.");
     const dataViagem = dataIso(data);
 
+    // Ida e volta juntas: o turno pedido precisa estar liberado; o outro vai junto se também estiver.
+    const turnos: Turno[] = [];
     const assumidas = await AppDataSource.transaction(async manager => {
-      const liberada = await manager.findOne(RotaLiberadaDia, { where: { rotaId, dataViagem, tipoTurno }, lock: { mode: "pessimistic_write" } });
-      if (!liberada || liberada.situacao !== "LIBERADA") throw new ErroDeCorrida("Essa rota não está disponível.");
-      await manager.update(RotaLiberadaDia, { id: liberada.id }, { situacao: "ASSUMIDA", assumidaPorId: motorista.id });
+      const ids: number[] = [];
+      for (const turno of [tipoTurno, outroTurno(tipoTurno)]) {
+        const liberada = await manager.findOne(RotaLiberadaDia, { where: { rotaId, dataViagem, tipoTurno: turno }, lock: { mode: "pessimistic_write" } });
+        if (!liberada || liberada.situacao !== "LIBERADA") {
+          if (turno === tipoTurno) throw new ErroDeCorrida("Essa rota não está disponível.");
+          continue;
+        }
+        await manager.update(RotaLiberadaDia, { id: liberada.id }, { situacao: "ASSUMIDA", assumidaPorId: motorista.id });
+        turnos.push(turno);
 
-      const esperando = await manager.find(SolicitacaoCorrida, { where: { dataViagem, tipoTurno, situacao: "DISPONIVEL" }, relations: ["passageiro", "passageiro.rota"], lock: { mode: "pessimistic_write", tables: ["solicitacao_corrida"] } });
-      const daRota = esperando.filter(c => c.passageiro?.rota?.id === rotaId && !(c.motoristasBloqueados || []).includes(motorista.id));
-      if (daRota.length) {
-        await tirarDasViagens(daRota.map(c => c.id), manager);
-        await manager.update(SolicitacaoCorrida, { id: In(daRota.map(c => c.id)) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
+        const esperando = await manager.find(SolicitacaoCorrida, { where: { dataViagem, tipoTurno: turno, situacao: "DISPONIVEL" }, relations: ["passageiro", "passageiro.rota"], lock: { mode: "pessimistic_write", tables: ["solicitacao_corrida"] } });
+        const daRota = esperando.filter(c => c.passageiro?.rota?.id === rotaId && !(c.motoristasBloqueados || []).includes(motorista.id));
+        if (daRota.length) {
+          await tirarDasViagens(daRota.map(c => c.id), manager);
+          await manager.update(SolicitacaoCorrida, { id: In(daRota.map(c => c.id)) }, { situacao: "ASSUMIDA", motoristaId: motorista.id, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false });
+        }
+        ids.push(...daRota.map(c => c.id));
       }
-      return daRota.map(c => c.id);
+      return ids;
     });
 
     const corridas = assumidas.length ? await this.buscarVarias(assumidas) : [];
+    const nosGrupos = avisosNosGrupos(!opcoes.atribuidaPeloAdmin);
     for (const grupo of agruparParaOGrupo(corridas)) {
-      avisos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
+      nosGrupos.paraPassageirosNoGrupo(grupo[0].grupoWhatsApp, grupo.map(c => c.passageiro), textoDeNovoMotorista(grupo, motorista.nome));
     }
     const rota = await AppDataSource.getRepository(Rota).findOneByOrFail({ id: rotaId });
-    avisos.paraOGrupoDosMotoristas(`✅ *${motorista.nome}* assumiu a *${(rota.ordem || "").trim()}* (${tipoTurno} · ${diaMes(data)}) com ${quantidade(corridas.length, "pedido", "pedidos")}.`);
+    // Rota assumida não é anunciada no grupo dos motoristas.
     await eventBus.publicar(CanaisEventos.ROTA_ASSUMIDA, { rotaId, dataViagem, tipoTurno, motoristaId: motorista.id, corridas: assumidas });
     if (opcoes.atribuidaPeloAdmin) {
-      await push.paraMotorista(motorista.id, { titulo: `${(rota.ordem || "").trim()} atribuída a você`, corpo: `${tipoTurno} · ${diaMes(data)} · ${quantidade(corridas.length, "pedido", "pedidos")} para confirmar`, tela: "dia" });
+      // O admin entregou a rota: o motorista recebe no privado a lista da ida (5 s).
+      const { avisarRotaAtribuida } = await import("../appMotorista/AvisoDeRotaAtribuida");
+      await avisarRotaAtribuida(motorista.id, rotaId, data).catch(erro => console.error("❌ [ROTA ATRIBUÍDA]", erro.message));
+      await push.paraMotorista(motorista.id, { titulo: `${(rota.ordem || "").trim()} atribuída a você`, corpo: `${rotuloDosTurnos(turnos)} · ${diaMes(data)} · ${quantidade(corridas.length, "pedido", "pedidos")} para confirmar`, tela: "dia" });
     }
     return corridas;
   }
@@ -423,7 +530,7 @@ export class CorridaService {
     const bloqueado = corrida.motorista;
     const bloqueados = [...new Set([...(corrida.motoristasBloqueados || []), bloqueado.id])];
     await tirarDasViagens([id]);
-    await this.repositorio.update({ id }, { situacao: "DISPONIVEL", motoristaId: null, motoristasBloqueados: bloqueados, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null });
+    await this.repositorio.update({ id }, { situacao: "DISPONIVEL", motoristaId: null, motoristasBloqueados: bloqueados, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, compiladaNaRotaId: null, posicaoNaRota: null, atribuidaPeloAdmin: false });
 
     const liberada = await this.buscar(id);
     avisos.paraPessoa(bloqueado,
@@ -436,10 +543,9 @@ export class CorridaService {
     return liberada;
   }
 
-  /** Avisos de corrida disponível: grupo dos motoristas, administradores e evento (push no app). */
+  /** Avisos de corrida disponível: administradores (privado), evento e push no app — nada no grupo dos motoristas. */
   async anunciarDisponiveis(corridas: SolicitacaoCorrida[], motivo: string, quemCausou: number | null = null): Promise<void> {
     const texto = textoCorridasDisponiveis(corridas, motivo);
-    avisos.paraOGrupoDosMotoristas(texto);
     await avisos.paraOsAdministradores(texto);
     await eventBus.publicar(CanaisEventos.CORRIDA_DISPONIVEL, { corridas: corridas.map(c => c.id), motivo });
     await push.paraTodos({ titulo: corridas.length === 1 ? "Corrida disponível" : `${corridas.length} corridas disponíveis`, corpo: `${juntarNomes(corridas.map(c => c.passageiro.nome))} · ${viagemDe(corridas[0])}`, tela: "disponiveis" }, quemCausou);
@@ -508,7 +614,18 @@ export function textoDeConfirmacao(corridas: SolicitacaoCorrida[], motorista: Pi
 }
 
 /** Anúncio da rota toda liberada (com os pedidos que já estão esperando). */
-export function textoRotaDisponivel(rota: Pick<Rota, "ordem" | "nome">, data: Date, tipoTurno: Turno, por: string, esperando: SolicitacaoCorrida[]): string {
+/** Ida ↔ volta. */
+export function outroTurno(turno: Turno): Turno {
+  return turno === "IDA" ? "VOLTA" : "IDA";
+}
+
+/** "IDA", "VOLTA" ou "IDA e VOLTA". */
+export function rotuloDosTurnos(turnos: Turno[]): string {
+  const unicos = (["IDA", "VOLTA"] as Turno[]).filter(t => turnos.includes(t));
+  return unicos.join(" e ") || "IDA";
+}
+
+export function textoRotaDisponivel(rota: Pick<Rota, "ordem" | "nome">, data: Date, tipoTurno: string, por: string, esperando: SolicitacaoCorrida[]): string {
   return [
     `🆓 *ROTA DISPONÍVEL: ${(rota.ordem || "").trim()} - ${(rota.nome || "").trim()}*`,
     `🧭 ${tipoTurno} · 📅 ${diaMes(data)} · liberada por ${por}`,

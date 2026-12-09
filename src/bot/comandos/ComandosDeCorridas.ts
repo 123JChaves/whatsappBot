@@ -4,7 +4,7 @@ import { horarioParaTexto } from "../../service/corridas/LeituraDoPedido";
 import { anoMesDoDiaFuturo, diaMes, hojeEmSaoPaulo, nomeDoDiaDaSemana } from "../../service/whatsapp/calendario/CalendarioOperacional";
 import { ComandoAdmin, diaValido } from "./ComandoAdmin";
 
-const SITUACAO = { NORMAL: "", DISPONIVEL: " 🆓 *disponível*", ASSUMIDA: " 🔁 assumida" } as const;
+const SITUACAO = { NORMAL: "", DISPONIVEL: " 🆓 *disponível*", ASSUMIDA: " 🔁 assumida", ATENDIDA_CENTRAL: " 🏢 *atendida pela Central*", NAO_ATENDIDA: " 🚫 *não atendida*" } as const;
 
 function linhaDaCorrida(c: ResumoDaCorrida): string {
   const chegada = c.horarioDesejado ? ` ⏰${horarioParaTexto(c.horarioDesejado)}` : "";

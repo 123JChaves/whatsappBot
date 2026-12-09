@@ -7,6 +7,7 @@ import validarCamposObrigatorios from "../utils/helpers/VerificarCamposObrigator
 import VerificarDuplicidade from "../utils/helpers/VerificarDuplicidade";
 import EnderecoService from "./EndereçoService";
 import TextoHelper from "../utils/helpers/TextoHelper";
+import { LIMITE_DA_BUSCA, nomeComecandoCom } from "../utils/helpers/BuscaPorNome";
 import { cache, ChavesCache } from "../infra/cache/CacheService";
 import { eventBus, CanaisEventos } from "../infra/eventos/EventBus";
 
@@ -39,6 +40,21 @@ class PassageiroService {
                 dataDeRegistro: true, dataDeEdicao: true 
             },
             relations: ["empresa", "endereco", "endereco.bairro", "endereco.bairro.cidade", "endereco.bairro.cidade.estado", "endereco.bairro.cidade.estado.pais"],
+        });
+    };
+
+    /** Barra de busca: passageiros (funcionários) cujo nome começa com o termo. */
+    static async buscarPorNome(termo: string): Promise<Passageiro[]> {
+        return await this.passageiroRepositorio.find({
+            select: { 
+                id: true, nome: true, telefoneWhatsApp: true, whatsAppLid: true, ativo: true, 
+                empresa: { id: true, nome: true, logo: true }, 
+                dataDeRegistro: true, dataDeEdicao: true 
+            },
+            relations: ["empresa", "endereco", "endereco.bairro", "endereco.bairro.cidade", "endereco.bairro.cidade.estado", "endereco.bairro.cidade.estado.pais"],
+            where: { nome: nomeComecandoCom(termo) },
+            order: { nome: "ASC" },
+            take: LIMITE_DA_BUSCA,
         });
     };
 

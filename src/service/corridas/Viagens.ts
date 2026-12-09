@@ -35,7 +35,8 @@ type Chave = { motoristaId: number; rotaId: number | null; dataViagem: string; t
 
 const chaveDa = (motoristaId: number, c: SolicitacaoCorrida): Chave => ({
   motoristaId,
-  rotaId: c.passageiro?.rota?.id ?? null,
+  // Corrida compilada pelo admin entra na viagem da rota em que foi compilada.
+  rotaId: c.compiladaNaRotaId ?? c.passageiro?.rota?.id ?? null,
   dataViagem: String(c.dataViagem).slice(0, 10),
   tipoTurno: c.tipoTurno,
 });

@@ -106,6 +106,14 @@ describe("Mensagens do WhatsApp", () => {
     expect(ok?.texto).toBe("@ajuda");
   });
 
+  it("lê o comando em mensagem temporária, editada ou de visualização única", () => {
+    const agoraMs = Date.UTC(2026, 11, 5, 23, 0);
+    const comTexto = (message: any) => interpretarMensagem({ key: { remoteJid: "g@g.us", participant: "123@lid", fromMe: false }, messageTimestamp: agoraMs / 1000, message } as any, undefined, agoraMs);
+    expect(comTexto({ ephemeralMessage: { message: { extendedTextMessage: { text: "@corridas" } } } })?.texto).toBe("@corridas");
+    expect(comTexto({ viewOnceMessageV2: { message: { conversation: "@lista_tarde" } } })?.texto).toBe("@lista_tarde");
+    expect(comTexto({ ephemeralMessage: { message: { extendedTextMessage: { text: "@x", contextInfo: { mentionedJid: ["9@lid"] } } } } })?.mencoes).toEqual(["9@lid"]);
+  });
+
   it("normaliza identificadores", () => {
     expect(lidPuro("203998179098859:12@lid")).toBe("203998179098859");
     expect(jidDoLid("123")).toBe("123@lid");

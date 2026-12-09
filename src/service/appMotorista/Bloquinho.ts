@@ -3,14 +3,14 @@ import { BloquinhoEnviado } from "../../models/BloquinhoEnviado";
 import { Motorista } from "../../models/Motorista";
 import { Passageiro } from "../../models/Passageiro";
 import { Rota } from "../../models/Rota";
-import { SolicitacaoCorrida } from "../../models/SolicitaçãoCorrida";
+import { ehDesfechoDoAdmin, SolicitacaoCorrida } from "../../models/SolicitaçãoCorrida";
 import { avisos } from "../corridas/AvisosDeCorrida";
 import { ErroDeCorrida, Turno } from "../corridas/CorridaService";
 import { viagensDaRota } from "../corridas/Viagens";
 import { Viagem } from "../../models/Viagem";
 import { horarioParaTexto } from "../corridas/LeituraDoPedido";
 import { dataIso, diaMesAno, hojeEmSaoPaulo, nomeDoDiaDaSemana } from "../whatsapp/calendario/CalendarioOperacional";
-import { blocoDaRota, identificacaoDoMotorista, linhaDaRota, ordenarPorEmbarque } from "../whatsapp/escala/EspelhoTurno";
+import { blocoDaRota, iconeDaRota, identificacaoDoMotorista, linhaDaRota, ordenarPorEmbarque } from "../whatsapp/escala/EspelhoTurno";
 
 /**
  * Bloquinho de atendimento de uma rota (ida ou volta), no formato do espelho do turno.
@@ -52,7 +52,7 @@ export interface Bloquinho {
   viagemId?: number;
 }
 
-async function rotaComPassageiros(rotaId: number): Promise<Rota> {
+export async function rotaComPassageiros(rotaId: number): Promise<Rota> {
   const rota = await AppDataSource.getRepository(Rota).findOne({
     where: { id: rotaId },
     relations: ["passageiros", "passageiros.endereco", "empresas"],
@@ -74,11 +74,12 @@ function enderecoDe(p: Passageiro): string {
 }
 
 /** Passageiros da rota com a marcação do dia e do turno. */
-export function montarPassageiros(passageiros: Passageiro[], corridas: Pick<SolicitacaoCorrida, "id" | "passageiroId" | "naoCompareceu">[]): PassageiroDoBloquinho[] {
+export function montarPassageiros(passageiros: Passageiro[], corridas: (Pick<SolicitacaoCorrida, "id" | "passageiroId" | "naoCompareceu"> & { criadaPeloAdmin?: boolean })[]): PassageiroDoBloquinho[] {
   return ordenarPorEmbarque(passageiros).map(p => {
     const corrida = corridas.find(c => c.passageiroId === p.id) || null;
     const naoCompareceu = !!corrida?.naoCompareceu;
-    return { passageiroId: p.id, nome: p.nome, endereco: enderecoDe(p), corridaId: corrida?.id ?? null, naoCompareceu, marcado: !!corrida && !naoCompareceu };
+    // Corrida criada pelo admin (o passageiro não pediu) sai sem ✅.
+    return { passageiroId: p.id, nome: p.nome, endereco: enderecoDe(p), corridaId: corrida?.id ?? null, naoCompareceu, marcado: !!corrida && !naoCompareceu && !corrida.criadaPeloAdmin };
   });
 }
 
@@ -90,7 +91,7 @@ export function textoDoBloquinho(
   const daViagem = viagem ? ` · Viagem ${viagem}` : "";
   const cabecalho = `${madrugada ? "🌌" : "🌅"} *Atendimento do turno da ${madrugada ? "madrugada" : "tarde"} — ${tipoTurno === "IDA" ? "Ida" : "Volta"}${daViagem}:*`;
   const execucao = `📅 *Execução:* ${nomeDoDiaDaSemana(dataViagem)} (${diaMesAno(dataViagem)})`;
-  const linha = linhaDaRota(rota, rota.horario || (madrugada ? "04h00" : "18h00"), identificacaoDoMotorista(motorista, mencoes), "", "");
+  const linha = linhaDaRota(rota, rota.horario || (madrugada ? "04h00" : "18h00"), identificacaoDoMotorista(motorista, mencoes), "", iconeDaRota(rota));
   return `${cabecalho}\n${execucao}\n\n${blocoDaRota(linha, rota.passageiros || [], marcados)}`.trim();
 }
 
@@ -98,11 +99,15 @@ export function textoDoBloquinho(
 async function montar(motorista: Motorista, rotaId: number, dataViagem: Date, tipoTurno: Turno, numeroViagem = 1): Promise<{ dados: Bloquinho; rota: Rota; dividida: boolean }> {
   const rota = await rotaComPassageiros(rotaId);
   const iso = dataIso(dataViagem);
-  const corridas = await AppDataSource.getRepository(SolicitacaoCorrida).find({ where: { dataViagem: iso, tipoTurno } });
+  // Corridas que o admin encerrou (Central / não atendida) não contam para o motorista.
+  const corridas = (await AppDataSource.getRepository(SolicitacaoCorrida).find({ where: { dataViagem: iso, tipoTurno } }))
+    .filter(c => !ehDesfechoDoAdmin(c.situacao));
   const viagens = await viagensDaRota(motorista.id, rotaId, iso, tipoTurno);
   const dividida = viagens.length > 1;
 
-  let passageirosDaLista = rota.passageiros || [];
+  // Bloco da rota para ele: sem quem foi para outro motorista, com os compilados pelo admin na posição.
+  let passageirosDaLista = (await blocoDaRotaNoDia(motorista, rotaId, dataViagem, tipoTurno)).passageiros;
+  rota.passageiros = passageirosDaLista;
   let corridasDaLista = corridas;
   if (dividida) {
     const viagem = viagens.find(v => v.numero === numeroViagem);
@@ -124,6 +129,74 @@ async function montar(motorista: Motorista, rotaId: number, dataViagem: Date, ti
     enviosPorDia: ENVIOS_POR_DIA,
   };
   return { dados, rota, dividida };
+}
+
+/**
+ * Passageiros do bloco da rota para o motorista: os da rota (menos os que estão com outro
+ * motorista ou disponíveis) e, nas posições escolhidas pelo admin, os passageiros de outras
+ * rotas compilados nela. Puro, para os testes; o resultado sai com ordem_na_rota 1, 2, 3...
+ */
+export function passageirosDoBloco(
+  daRota: Passageiro[],
+  compilados: { passageiro: Passageiro; posicao: number | null }[],
+  foraDoBloco: Set<number> = new Set(),
+): Passageiro[] {
+  const lista = ordenarPorEmbarque(daRota).filter(p => !foraDoBloco.has(p.id));
+  const emOrdem = [...compilados].sort((a, b) => (a.posicao ?? Number.MAX_SAFE_INTEGER) - (b.posicao ?? Number.MAX_SAFE_INTEGER));
+  for (const { passageiro, posicao } of emOrdem) {
+    if (lista.some(p => p.id === passageiro.id)) continue;
+    const indice = Math.min(Math.max((posicao ?? lista.length + 1) - 1, 0), lista.length);
+    lista.splice(indice, 0, passageiro);
+  }
+  return lista.map((p, i) => Object.assign(Object.create(Object.getPrototypeOf(p)), p, { ordem_na_rota: i + 1 }));
+}
+
+/** Corridas do dia/turno que valem para o bloco (sem as encerradas pelo admin). */
+async function corridasDoTurno(dataViagem: Date, tipoTurno: Turno): Promise<SolicitacaoCorrida[]> {
+  return (await AppDataSource.getRepository(SolicitacaoCorrida).find({
+    where: { dataViagem: dataIso(dataViagem), tipoTurno }, relations: ["passageiro", "passageiro.endereco", "passageiro.rota"],
+  })).filter(c => !ehDesfechoDoAdmin(c.situacao));
+}
+
+/** Bloco da rota para o motorista, com os compilados nas posições (e a rota de origem no nome). */
+export async function blocoDaRotaNoDia(motorista: Motorista, rotaId: number, dataViagem: Date, tipoTurno: Turno): Promise<{ rota: Rota; passageiros: Passageiro[]; marcados: Set<number> }> {
+  const rota = await rotaComPassageiros(rotaId);
+  const corridas = await corridasDoTurno(dataViagem, tipoTurno);
+  const daRota = new Set((rota.passageiros || []).map(p => p.id));
+  // Passageiro da rota que foi para outro motorista (ou está disponível) sai do bloco dele.
+  const foraDoBloco = new Set(corridas
+    .filter(c => daRota.has(c.passageiroId) && (c.situacao === "DISPONIVEL" || (c.situacao === "ASSUMIDA" && c.motoristaId !== motorista.id)))
+    .map(c => c.passageiroId));
+  const compilados = corridas
+    .filter(c => c.compiladaNaRotaId === rotaId && c.motoristaId === motorista.id && !daRota.has(c.passageiroId) && c.passageiro)
+    .map(c => ({
+      passageiro: Object.assign(Object.create(Object.getPrototypeOf(c.passageiro)), c.passageiro, { nome: `${c.passageiro.nome} (${(c.passageiro.rota?.ordem || "outra rota").trim()})` }) as Passageiro,
+      posicao: c.posicaoNaRota,
+    }));
+  const passageiros = passageirosDoBloco(rota.passageiros || [], compilados, foraDoBloco);
+  const pediram = new Set(corridas.filter(c => !c.naoCompareceu && !c.criadaPeloAdmin).map(c => c.passageiroId));
+  return { rota, passageiros, marcados: new Set(passageiros.filter(p => pediram.has(p.id)).map(p => p.id)) };
+}
+
+/**
+ * Lista da rota inteira no dia e turno, no formato do bloquinho (✅ pediu, ❌ não pediu),
+ * com os passageiros compilados pelo admin, sem dividir por viagem e sem gastar os envios
+ * do dia. Usada no aviso de rota atribuída e nos comandos @ida_tarde / @volta_madrugada...
+ */
+export async function textoDaRotaNoDia(motorista: Motorista, rotaId: number, dataViagem: Date, tipoTurno: Turno, mencoes: string[]): Promise<string> {
+  const { rota, passageiros, marcados } = await blocoDaRotaNoDia(motorista, rotaId, dataViagem, tipoTurno);
+  rota.passageiros = passageiros;
+  return textoDoBloquinho(rota, dataViagem, tipoTurno, motorista, marcados, mencoes);
+}
+
+/** Bloco só com as corridas avulsas (destacadas da rota de origem e atribuídas ao motorista). */
+export async function textoDasCorridasAvulsas(motorista: Motorista, rotaId: number, dataViagem: Date, tipoTurno: Turno, passageiroIds: number[], mencoes: string[]): Promise<string> {
+  const rota = await rotaComPassageiros(rotaId);
+  const ids = new Set(passageiroIds);
+  rota.passageiros = (rota.passageiros || []).filter(p => ids.has(p.id));
+  const corridas = await corridasDoTurno(dataViagem, tipoTurno);
+  const marcados = new Set(corridas.filter(c => ids.has(c.passageiroId) && !c.naoCompareceu && !c.criadaPeloAdmin).map(c => c.passageiroId));
+  return `*Corrida avulsa*\n${textoDoBloquinho(rota, dataViagem, tipoTurno, motorista, marcados, mencoes)}`;
 }
 
 export async function bloquinho(motorista: Motorista, rotaId: number, dataViagem: Date, tipoTurno: Turno, numeroViagem = 1): Promise<Bloquinho> {
@@ -175,7 +248,7 @@ export function textoDoBloquinhoCompilado(
     const horario = horarioDaCorrida(c);
     if (horario !== atual) { linhas.push("", `⏰ *${horario}*`); atual = horario; }
     const rota = c.passageiro?.rota ? ` · ${(c.passageiro.rota.ordem || "").trim()}` : "";
-    linhas.push(`${i + 1}️⃣ ${c.passageiro.nome} - ${enderecoDe(c.passageiro)}${c.naoCompareceu ? "❌" : "✅"}${rota}`);
+    linhas.push(`${i + 1}️⃣ ${c.passageiro.nome} - ${enderecoDe(c.passageiro)}${c.naoCompareceu || c.criadaPeloAdmin ? "❌" : "✅"}${rota}`);
   });
   return linhas.join("\n");
 }
@@ -189,7 +262,8 @@ async function carregarViagem(motorista: Motorista, viagemId: number): Promise<{
   return { viagem, corridas };
 }
 
-const ehCompilada = (corridas: CorridaDaViagem[]) => new Set(corridas.map(c => c.passageiro?.rota?.id ?? 0)).size > 1;
+// Corrida compilada pelo admin conta como da rota em que foi compilada (sai no bloco dela, na posição escolhida).
+const ehCompilada = (corridas: CorridaDaViagem[]) => new Set(corridas.map(c => c.compiladaNaRotaId ?? c.passageiro?.rota?.id ?? 0)).size > 1;
 
 function dataLocalDe(iso: string): Date {
   const [ano, mes, dia] = String(iso).slice(0, 10).split("-").map(Number);
@@ -217,7 +291,7 @@ export async function bloquinhoDaViagem(motorista: Motorista, viagemId: number):
       .sort((a, b) => (a.horarioEmbarque || a.horarioDesejado || "99").localeCompare(b.horarioEmbarque || b.horarioDesejado || "99"))
       .map(c => ({
         passageiroId: c.passageiroId, nome: c.passageiro.nome, endereco: enderecoDe(c.passageiro), corridaId: c.id,
-        naoCompareceu: !!c.naoCompareceu, marcado: !c.naoCompareceu,
+        naoCompareceu: !!c.naoCompareceu, marcado: !c.naoCompareceu && !c.criadaPeloAdmin,
         rota: c.passageiro?.rota ? (c.passageiro.rota.ordem || "").trim() : null, horario: horarioDaCorrida(c),
       })),
     enviosHoje: await enviosDeHoje(motorista.id, viagem.rotaId ?? 0, iso, viagem.tipoTurno, viagem.numero),

@@ -46,7 +46,9 @@ rotas.get("/escala-rotativa", ...somenteGestor, async (req: Request, res: Respon
 });
 
 rotas.post("/escala-rotativa/refazer", ...somenteGestor, async (req: Request, res: Response) => {
-  res.json(await escalaRotativaService.refazer(dataDoPedido(req.body?.data)));
+  const data = dataDoPedido(req.body?.data);
+  // Reatribuir rotas não dispara os blocos: o admin usa "Enviar blocos" em Responsáveis do dia.
+  res.json(await escalaRotativaService.refazer(data));
 });
 
 /** Ordem permanente salva: { dataBase, motoristas } ou null. */

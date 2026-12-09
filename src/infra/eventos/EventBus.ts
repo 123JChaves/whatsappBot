@@ -21,6 +21,7 @@ export const CanaisEventos = {
     CORRIDA_ASSUMIDA: "moove.corrida.assumida",
     CORRIDA_CONFIRMADA: "moove.corrida.confirmada",
     CORRIDA_ACEITE_BLOQUEADO: "moove.corrida.aceite_bloqueado",
+    CORRIDA_DESFECHO_DO_ADMIN: "moove.corrida.desfecho_admin",
     ROTA_LIBERADA: "moove.rota_dia.liberada",
     ROTA_ASSUMIDA: "moove.rota_dia.assumida",
 } as const;

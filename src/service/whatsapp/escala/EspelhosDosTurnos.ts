@@ -9,7 +9,7 @@ import {
   buscarListaPorDataIso, buscarListaPorIntervaloDoDia, buscarRotasComPassageiros,
   identificarTipoDiaPorIntervalo, passageirosQueConfirmaram,
 } from "./ConsultasEscala";
-import { blocoDaRota, identificacaoDoMotorista, linhaDaRota, ResultadoEspelho } from "./EspelhoTurno";
+import { blocoDaRota, iconeDaRota, iconesDasEmpresas, identificacaoDoMotorista, linhaDaRota, ResultadoEspelho } from "./EspelhoTurno";
 import { motoristaDoApoioNaEscalaMae } from "./MotoristaResponsavel";
 import { compararRotasParaEspelho } from "./RegrasEscala";
 import { trocasManuaisDoDia } from "./TrocasManuais";
@@ -56,6 +56,7 @@ export async function espelhoDaTarde(diaDaLista: number): Promise<ResultadoEspel
   const trocas = await trocasManuaisDoDia(dataTarde);
 
   let texto = `🌅 *Atendimento do turno da tarde:*\n📅 *Execução:* ${nomeDoDiaDaSemana(dataTarde)} (${diaMesAno(dataTarde)})\n\n`;
+  const icones = iconesDasEmpresas(rotas);
   rotas.forEach((rota, indice) => {
     const ehVagaDoApoio = tipoDia === "DIA_COMUM" && indice === rotas.length - 1;
     const daEscala: Motorista | null = ehVagaDoApoio
@@ -63,7 +64,7 @@ export async function espelhoDaTarde(diaDaLista: number): Promise<ResultadoEspel
       : atribuicoes.find(a => a.rota && a.rota.id === rota.id)?.motorista || null;
     const motorista = trocas.get(rota.id) ?? daEscala;
 
-    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO_TARDE, identificacaoDoMotorista(motorista, mencoes));
+    const linha = linhaDaRota(rota, rota.horario || HORARIO_PADRAO_TARDE, identificacaoDoMotorista(motorista, mencoes), "", iconeDaRota(rota, icones));
     texto += blocoDaRota(linha, rota.passageiros || [], confirmados);
   });
 
@@ -99,13 +100,14 @@ export async function espelhoDaMadrugada(diaDaLista: number): Promise<ResultadoE
   const trocas = await trocasManuaisDoDia(dataMadrugada);
 
   let texto = `🌌 *Atendimento do turno da madrugada:*\n📅 *Execução:* ${nomeDoDiaDaSemana(dataMadrugada)} (${diaMesAno(dataMadrugada)})\n\n`;
+  const icones = iconesDasEmpresas(rotas);
   for (const rota of rotas) {
     const atribuicao = atribuicoes.find(a => a.rota?.id === rota.id);
     const sufixoApoio = atribuicao?.tipoAtribuicao === "APOIO" ? "/Apoio" : "";
     const motorista = trocas.get(rota.id) ?? atribuicao?.motorista ?? null;
 
     const linha = linhaDaRota(
-      rota, rota.horario || HORARIO_PADRAO_MADRUGADA, identificacaoDoMotorista(motorista, mencoes), sufixoApoio,
+      rota, rota.horario || HORARIO_PADRAO_MADRUGADA, identificacaoDoMotorista(motorista, mencoes), sufixoApoio, iconeDaRota(rota, icones),
     );
     texto += blocoDaRota(linha, rota.passageiros || [], confirmados);
   }

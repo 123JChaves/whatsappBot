@@ -54,6 +54,25 @@ describe("Fila de envio com intervalo", () => {
     expect(enviadas).toEqual(["a:1@0", "b:2@20000", "c:3@40000"]);
     expect(esperas).toEqual([20_000, 20_000]);
   });
+
+  it("devolutivas de cadastro: 5 s depois do registro e 5 s entre uma e outra", async () => {
+    const enviadas: string[] = [];
+    let relogio = 0;
+    const sock = { sendMessage: async (destino: string, { text }: any) => { enviadas.push(`${destino}:${text}@${relogio}`); } } as any;
+    const fila = new FilaDeEnvio(() => sock, 5_000, async ms => { relogio += ms; }, () => relogio, 5_000);
+    const esvaziar = async () => { for (let i = 0; i < 20 && fila.pendentes > 0; i++) await new Promise(r => setImmediate(r)); };
+
+    // três cadastros no mesmo instante: registrados na hora, devolutivas em 5, 10 e 15 s
+    fila.enfileirar("g", "Ana"); fila.enfileirar("g", "Bia"); fila.enfileirar("g", "Caio");
+    await esvaziar();
+    expect(enviadas).toEqual(["g:Ana@5000", "g:Bia@10000", "g:Caio@15000"]);
+
+    // um cadastro bem depois: a devolutiva ainda espera 5 s a partir do registro
+    relogio = 100_000;
+    fila.enfileirar("g", "Duda");
+    await esvaziar();
+    expect(enviadas[3]).toBe("g:Duda@105000");
+  });
 });
 
 import { agruparParaOGrupo, ehARotaToda, textoCorridasDisponiveis, textoDeConfirmacao } from "../service/corridas/CorridaService";
@@ -161,5 +180,42 @@ describe("Singular e plural nas mensagens", () => {
     const c = (nome: string) => ({ tipoTurno: "IDA", dataViagem: "2026-12-05", passageiro: { nome } }) as any;
     expect(textoDeNovoMotorista([c("Ana")], "Carlos")).toBe("*SOLICITAÇÃO*\n\nOlá *Ana*, a viagem de *IDA do dia 05/12* será feita pelo motorista *Carlos*.");
     expect(textoDeNovoMotorista([c("Ana"), c("Bia")], "Carlos")).toBe("*SOLICITAÇÃO*\n\nOlá *Ana* e *Bia*, a viagem de *IDA do dia 05/12* de vocês será feita pelo motorista *Carlos*.");
+  });
+});
+
+import { ehDesfechoDoAdmin } from "../models/SolicitaçãoCorrida";
+
+describe("Desfechos marcados pelo admin", () => {
+  it("só Central e não atendida contam como desfecho (saem do motorista, das disponíveis e do bloquinho)", () => {
+    expect(ehDesfechoDoAdmin("ATENDIDA_CENTRAL")).toBe(true);
+    expect(ehDesfechoDoAdmin("NAO_ATENDIDA")).toBe(true);
+    expect(ehDesfechoDoAdmin("DISPONIVEL")).toBe(false);
+    expect(ehDesfechoDoAdmin("ASSUMIDA")).toBe(false);
+    expect(ehDesfechoDoAdmin(undefined)).toBe(false);
+  });
+});
+
+import { outroTurno, rotuloDosTurnos } from "../service/corridas/CorridaService";
+
+describe("Ida e volta andam juntas", () => {
+  it("o outro turno da corrida e o rótulo dos turnos liberados/assumidos", () => {
+    expect(outroTurno("IDA")).toBe("VOLTA");
+    expect(outroTurno("VOLTA")).toBe("IDA");
+    expect(rotuloDosTurnos(["VOLTA", "IDA"])).toBe("IDA e VOLTA");
+    expect(rotuloDosTurnos(["VOLTA"])).toBe("VOLTA");
+  });
+
+  it("o anúncio da rota liberada mostra ida e volta juntas", () => {
+    const texto = textoRotaDisponivel({ ordem: "ROTA 2", nome: "Modelo" } as any, new Date(2026, 11, 7), rotuloDosTurnos(["IDA", "VOLTA"]), "Felipe", []);
+    expect(texto).toContain("🧭 IDA e VOLTA · 📅 07/12 · liberada por Felipe");
+  });
+});
+
+import { avisos, avisosDoMotorista, avisosNosGrupos } from "../service/corridas/AvisosDeCorrida";
+
+describe("Mensagens nos grupos por quem causou", () => {
+  it("ação do motorista sai pela fila de 5 s; do admin, pela de 20 s", () => {
+    expect(avisosNosGrupos(true)).toBe(avisosDoMotorista);
+    expect(avisosNosGrupos(false)).toBe(avisos);
   });
 });

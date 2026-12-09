@@ -6,7 +6,9 @@ import { MensagemRecebida } from "../mensagens/MensagemRecebida";
 
 /**
  * @solicitação ida|volta [dia] [horário]  e  @cancelar ida|volta [dia]  no grupo de passageiros.
- * As respostas ao passageiro e os avisos ao motorista saem pela fila de envio (20 s entre mensagens).
+ * O pedido é lido e gravado na hora; a devolutiva ao passageiro sai pela fila das devolutivas
+ * (5 s depois do registro e 5 s entre uma devolutiva e outra). Os avisos ao motorista seguem
+ * na fila de 20 s.
  * @returns true quando a mensagem era um desses comandos.
  */
 export async function tratarSolicitacaoDoPassageiro(ctx: ContextoDoBot, mensagem: MensagemRecebida): Promise<boolean> {
@@ -18,17 +20,17 @@ export async function tratarSolicitacaoDoPassageiro(ctx: ContextoDoBot, mensagem
 
   try {
     if (leitura.tipo === "formatoInvalido") {
-      avisos.noChat(chatId, `SISTEMA\n\n❌ *Formato inválido.* ${leitura.motivo}\n\n${exemploDeUso(leitura.comando)}`);
+      avisos.devolutiva(chatId, `SISTEMA\n\n❌ *Formato inválido.* ${leitura.motivo}\n\n${exemploDeUso(leitura.comando)}`);
       return true;
     }
     const resposta = await atenderPedido(leitura.pedido, autorLid, chatId);
-    avisos.noChat(chatId, resposta.texto, resposta.mencoes);
+    avisos.devolutiva(chatId, resposta.texto, resposta.mencoes);
   } catch (erro: any) {
     if (erro instanceof PassageiroNaoEncontrado) {
-      avisos.noChat(chatId, `SISTEMA\n\n❌ ${erro.message}`);
+      avisos.devolutiva(chatId, `SISTEMA\n\n❌ ${erro.message}`);
     } else {
       console.error("💥 [FALHA NO FLUXO DE PASSAGEIROS]:", erro);
-      avisos.noChat(chatId, "AVISO\n\n❌ Não foi possível registrar agora. Tente de novo em instantes.");
+      avisos.devolutiva(chatId, "AVISO\n\n❌ Não foi possível registrar agora. Tente de novo em instantes.");
     }
   }
   return true;

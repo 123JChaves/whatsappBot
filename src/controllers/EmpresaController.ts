@@ -1,3 +1,4 @@
+import { termoDaBusca } from "../utils/helpers/BuscaPorNome";
 import { Request, Response } from "express";
 import EmpresaService from "../service/EmpresaService";
 
@@ -5,7 +6,9 @@ class EmpresaController {
 
     // Controller para listar empresas:
     static async listarEmpresas(req: Request, res: Response) {
-        const empresas = await EmpresaService.listarEmpresas();
+        // ?nome=abc (mín. 3 letras): só os que começam com o termo (barra de busca do app).
+        const termo = termoDaBusca(req.query.nome);
+        const empresas = termo ? await EmpresaService.buscarPorNome(termo) : await EmpresaService.listarEmpresas();
         return res.status(200).json(empresas);
     };
 

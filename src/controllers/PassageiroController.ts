@@ -1,10 +1,13 @@
+import { termoDaBusca } from "../utils/helpers/BuscaPorNome";
 import { Request, Response } from "express";
 import PassageiroService from "../service/PassageiroService";
 
 class PassageiroController {
 
     static async listarPassageiros(req: Request, res: Response) {
-        const passageiros = await PassageiroService.listarPassageiros();
+        // ?nome=abc (mín. 3 letras): só os que começam com o termo (barra de busca do app).
+        const termo = termoDaBusca(req.query.nome);
+        const passageiros = termo ? await PassageiroService.buscarPorNome(termo) : await PassageiroService.listarPassageiros();
         return res.status(200).json(passageiros);
     };
 

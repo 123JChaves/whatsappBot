@@ -51,7 +51,9 @@ export function viagensDasCorridas(corridas: ResumoDaCorrida[]): MinhaViagem[] {
   const porViagem = new Map<number, ResumoDaCorrida[]>();
   for (const c of corridas) if (c.viagem) porViagem.set(c.viagem.id, [...(porViagem.get(c.viagem.id) || []), c]);
   return [...porViagem.entries()].map(([id, lista]) => {
-    const rotas = [...new Set(lista.map(c => (c.rota?.ordem || "sem rota").trim()))].sort();
+    // Compilada pelo admin não conta como outra rota: ela está no bloco da rota de destino.
+    const proprias = lista.filter(c => !c.compiladaNaRotaId);
+    const rotas = [...new Set((proprias.length ? proprias : lista).map(c => (c.rota?.ordem || "sem rota").trim()))].sort();
     return {
       id,
       numero: lista[0].viagem!.numero,
@@ -98,7 +100,8 @@ export function montarMeuDia(
   for (const item of responsaveis) {
     const dataViagem = execucaoDaRota(item.rota.tipo, escalaIso);
     const liberada = liberadaDaRota(item.rota.id, dataViagem);
-    const daRota = minhas.filter(c => c.rota?.id === item.rota.id && c.dataViagem === dataViagem);
+    // Compiladas pelo admin nesta rota entram no cartão dela (a ordem vem do bloco, em meuDia).
+    const daRota = minhas.filter(c => c.dataViagem === dataViagem && (c.compiladaNaRotaId ? c.compiladaNaRotaId === item.rota.id : c.rota?.id === item.rota.id));
     if (item.responsavel?.id === motoristaId && !liberada) {
       rotas.push({ rota: item.rota, dataViagem, situacao: "RESPONSAVEL", corridas: daRota });
     } else if (item.responsavel?.id === motoristaId && liberada?.situacao === "LIBERADA") {
@@ -141,7 +144,17 @@ async function dadosDaEscala(escala: Date) {
 
 export async function meuDia(motorista: Motorista, escala: Date, escalaIso: string, tipoTurno: Turno = "IDA"): Promise<MeuDia> {
   const { responsaveis, rotasLiberadas, corridas } = await dadosDaEscala(escala);
-  return montarMeuDia(motorista.id, escalaIso, responsaveis, rotasLiberadas, corridas, tipoTurno);
+  const dia = montarMeuDia(motorista.id, escalaIso, responsaveis, rotasLiberadas, corridas, tipoTurno);
+  // Rota com passageiros compilados pelo admin: a lista segue a ordem do bloco (posição escolhida).
+  for (const item of dia.rotas) {
+    if (!item.corridas.some(c => c.compiladaNaRotaId)) continue;
+    const { blocoDaRotaNoDia } = await import("./Bloquinho");
+    const [ano, mes, d] = item.dataViagem.split("-").map(Number);
+    const ordem = (await blocoDaRotaNoDia(motorista, item.rota.id, new Date(ano, mes - 1, d), tipoTurno)).passageiros.map(p => p.id);
+    const posicao = (id: number) => { const i = ordem.indexOf(id); return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
+    item.corridas.sort((a, b) => posicao(a.passageiro.id) - posicao(b.passageiro.id));
+  }
+  return dia;
 }
 
 /** Corridas e rotas do turno, na escala do dia D, que o motorista pode assumir. */

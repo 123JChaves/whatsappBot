@@ -1,5 +1,6 @@
 import { EmojiHelper } from "../../utils/helpers/EmojiHelper";
 import MotoristaService from "../../service/MotoristaService";
+import { avisos } from "../../service/corridas/AvisosDeCorrida";
 import { ContextoDoBot } from "../ContextoDoBot";
 import { MensagemRecebida } from "../mensagens/MensagemRecebida";
 import { estaNaJanelaDeBanimento, estaNaJanelaDoJoinha } from "../janelas/JanelasDeHorario";
@@ -35,7 +36,8 @@ export async function tratarJoinha(ctx: ContextoDoBot, mensagem: MensagemRecebid
   if (!motorista) return false;
 
   if (await ctx.registroService.estaBanidoHoje(motorista)) {
-    await ctx.mensageiro.enviarComTitulo(chatId, "AVISO", `⚠️ *${motorista.nome}*, você está impedido de dar o joinha hoje.`);
+    // Resposta ao motorista no grupo: fila das devolutivas (5 s).
+    avisos.devolutiva(chatId, `AVISO\n\n⚠️ *${motorista.nome}*, você está impedido de dar o joinha hoje.`);
     return true;
   }
 

@@ -1,3 +1,4 @@
+import { termoDaBusca } from "../utils/helpers/BuscaPorNome";
 import { Request, Response } from "express";
 import MotoristaService from "../service/MotoristaService";
 
@@ -5,7 +6,9 @@ class MotoristaController {
 
     // Service para listar todos os motoristas:
     static async listarMotoristas(req: Request, res: Response): Promise<Response> {
-        const motoristas = await MotoristaService.listarMotoristas();
+        // ?nome=abc (mín. 3 letras): só os que começam com o termo (barra de busca do app).
+        const termo = termoDaBusca(req.query.nome);
+        const motoristas = termo ? await MotoristaService.buscarPorNome(termo) : await MotoristaService.listarMotoristas();
         return res.status(200).json(motoristas);
     }
 

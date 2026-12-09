@@ -170,7 +170,8 @@ class AdministradorService {
 
         await VerificarDuplicidade<IAdministrador>({
             repositorio: this.administradorRepositorio,
-            dados: { cpf: dados.cpf, email: dados.email, telefoneWhatsApp: dados.telefoneWhatsApp }
+            dados: { cpf: dados.cpf, email: dados.email, telefoneWhatsApp: dados.telefoneWhatsApp },
+            modo: "qualquerCampo",
         });
 
         const novoAdministrador = await this.administradorRepositorio.save(
@@ -206,6 +207,7 @@ class AdministradorService {
                     email: dados.email ?? administrador.email,
                     telefoneWhatsApp: dados.telefoneWhatsApp ?? administrador.telefoneWhatsApp 
                 },
+                modo: "qualquerCampo",
                 idParaIgnorar: id
             });
         };

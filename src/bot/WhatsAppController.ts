@@ -13,7 +13,7 @@ import { criarLoggerBaileys } from "./conexao/LoggerBaileys";
 import { TarefasAgendadas } from "./agendamentos/TarefasAgendadas";
 import { processarMensagens } from "./ProcessadorDeMensagens";
 import { definirIdentidadeDoBot } from "../utils/whatsapp/IdentidadeDoBot";
-import { FilaDeEnvio } from "../service/corridas/FilaDeEnvio";
+import { FilaDeEnvio, INTERVALO_DAS_DEVOLUTIVAS_MS } from "../service/corridas/FilaDeEnvio";
 import { configurarAvisosDeCorrida } from "../service/corridas/AvisosDeCorrida";
 
 const PASTA_DA_SESSAO = "sessao_whatsapp_socket";
@@ -49,7 +49,11 @@ export class WhatsAppController {
     };
     this.tarefas = new TarefasAgendadas(this.contexto);
     // Avisos automáticos das corridas: saem pela fila, com 20 s entre mensagens.
-    configurarAvisosDeCorrida({ fila: new FilaDeEnvio(() => this.sock), grupoDosMotoristas: this.grupos.principal });
+    configurarAvisosDeCorrida({
+      fila: new FilaDeEnvio(() => this.sock),
+      grupoDosMotoristas: this.grupos.principal,
+      filaDeDevolutivas: new FilaDeEnvio(() => this.sock, INTERVALO_DAS_DEVOLUTIVAS_MS, undefined, undefined, INTERVALO_DAS_DEVOLUTIVAS_MS),
+    });
   }
 
   // ---------------- conexão ----------------

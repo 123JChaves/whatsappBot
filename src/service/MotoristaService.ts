@@ -5,6 +5,7 @@ import IMotorista from "../interfaces/IMotorista";
 import validarCamposObrigatorios from "../utils/helpers/VerificarCamposObrigatorios";
 import VerificarDuplicidade from "../utils/helpers/VerificarDuplicidade";
 import TextoHelper from "../utils/helpers/TextoHelper";
+import { LIMITE_DA_BUSCA, nomeComecandoCom } from "../utils/helpers/BuscaPorNome";
 import { cache, ChavesCache, TTL } from "../infra/cache/CacheService";
 import { eventBus, CanaisEventos } from "../infra/eventos/EventBus";
 
@@ -31,6 +32,16 @@ class MotoristaService {
     // Service para listar todos os motoristas
     static async listarMotoristas(): Promise<Motorista[]> {
         return cache.obterOuCarregar(ChavesCache.motoristasTodos(), TTL.MOTORISTAS, () => this.listarMotoristasDoBanco());
+    }
+
+    /** Barra de busca: motoristas cujo nome começa com o termo (sem cache). */
+    static async buscarPorNome(termo: string): Promise<Motorista[]> {
+        return this.motoristaRepositorio.find({
+            select: { id: true, nome: true, telefoneWhatsApp: true, whatsAppLid: true, ativo: true, podeFazerRota: true },
+            where: { nome: nomeComecandoCom(termo) },
+            order: { nome: "ASC" },
+            take: LIMITE_DA_BUSCA,
+        });
     }
 
     private static async listarMotoristasDoBanco(): Promise<Motorista[]> {

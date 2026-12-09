@@ -1,12 +1,13 @@
 import { proto } from "@whiskeysockets/baileys";
 import { ContextoDoBot } from "./ContextoDoBot";
-import { interpretarMensagem, MensagemRecebida, TOLERANCIA_MENSAGEM_ANTIGA_SEGUNDOS } from "./mensagens/MensagemRecebida";
+import { interpretarMensagem, MensagemRecebida, textoDaMensagem, TOLERANCIA_MENSAGEM_ANTIGA_SEGUNDOS } from "./mensagens/MensagemRecebida";
 import { vincularPelaMensagem } from "./mensagens/VinculoDeLid";
 import { tratarExtracaoDeLid } from "./fluxos/ExtracaoDeLid";
 import { tratarComandoAdmin } from "./comandos/RoteadorDeComandosAdmin";
 import { tratarCadastroDeMotorista, tratarCadastroDePassageiro } from "./fluxos/CadastroPeloGrupo";
 import { tratarJoinha } from "./fluxos/JoinhaDosMotoristas";
 import { tratarSolicitacaoDoPassageiro } from "./fluxos/SolicitacaoDosPassageiros";
+import { tratarConsultaDoMotorista } from "./fluxos/ConsultaDoMotorista";
 
 type Fluxo = (ctx: ContextoDoBot, mensagem: MensagemRecebida) => Promise<boolean>;
 
@@ -17,6 +18,7 @@ type Fluxo = (ctx: ContextoDoBot, mensagem: MensagemRecebida) => Promise<boolean
 const FLUXOS_GLOBAIS: Fluxo[] = [
   tratarExtracaoDeLid,
   (ctx, m) => m.texto.startsWith("@") ? tratarComandoAdmin(ctx, m) : Promise.resolve(false),
+  tratarConsultaDoMotorista,
   tratarCadastroDePassageiro,
 ];
 
@@ -41,7 +43,7 @@ export async function processarMensagens(ctx: ContextoDoBot, mensagens: proto.IW
  * a idade da mensagem e, quando descarta, o motivo. Serve para diagnosticar "o bot não responde".
  */
 function registrarComando(bruta: proto.IWebMessageInfo, mensagem: MensagemRecebida | null): void {
-  const texto = (bruta.message?.conversation || bruta.message?.extendedTextMessage?.text || "").trim();
+  const texto = textoDaMensagem(bruta.message);
   if (!texto.startsWith("@")) return;
   const idade = Math.round(Date.now() / 1000 - Number(bruta.messageTimestamp || Date.now() / 1000));
   const comando = texto.split(/\s+/)[0];

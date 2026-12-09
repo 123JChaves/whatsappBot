@@ -46,6 +46,16 @@ describe("Rotas protegidas", () => {
     expect(routers.flatMap(rotasSemToken)).toEqual([]);
   });
 
+  it("atribuição de passageiros (Responsáveis do dia) existe e exige token", () => {
+    const caminhos = rotasResponsaveis.stack.filter((c: any) => c.route).map((c: any) => `${Object.keys(c.route.methods)[0].toUpperCase()} ${c.route.path}`);
+    expect(caminhos).toEqual(expect.arrayContaining([
+      "GET /responsaveis/:rotaId/passageiros", "GET /responsaveis/:rotaId/bloco", "POST /responsaveis/:rotaId/passageiros",
+      "POST /responsaveis/disparar-blocos",
+      "GET /responsaveis/:rotaId/estado", "POST /responsaveis/:rotaId/desfazer-atribuicoes", "POST /responsaveis/:rotaId/tirar-passageiro",
+    ]));
+    expect(rotasSemToken(rotasResponsaveis)).toEqual([]);
+  });
+
   it("exclusões de bairro e cidade levam o id no caminho", () => {
     const caminhos = (router: any) => router.stack.filter((c: any) => c.route?.methods?.delete).map((c: any) => c.route.path);
     expect(caminhos(rotasBairro)).toEqual(["/bairro/:id"]);

@@ -10,7 +10,29 @@ import { Passageiro } from "../../../models/Passageiro";
 
 export const SEM_MOTORISTA = "_(Sem motorista escalado)_";
 export const SEM_PASSAGEIROS = "_(Sem passageiros vinculados)_";
-const PREFIXO_PADRAO = "📌 ";
+/** Ícones das empresas nas listas: alternam por empresa, na ordem em que aparecem. */
+export const ICONES_DAS_EMPRESAS = ["🔸", "🔹"];
+const PREFIXO_PADRAO = ICONES_DAS_EMPRESAS[0];
+
+/**
+ * Ícone de cada empresa numa lista: o cadastrado na empresa ou, sem ele, 🔸 / 🔹
+ * alternando na ordem em que as empresas aparecem (a mesma empresa mantém o ícone).
+ */
+export function iconesDasEmpresas(rotas: Rota[]): Map<number, string> {
+  const icones = new Map<number, string>();
+  for (const rota of rotas) {
+    const empresa = (rota.empresas || [])[0] as { id?: number; icone?: string } | undefined;
+    if (!empresa?.id || icones.has(empresa.id)) continue;
+    icones.set(empresa.id, empresa.icone || ICONES_DAS_EMPRESAS[icones.size % ICONES_DAS_EMPRESAS.length]);
+  }
+  return icones;
+}
+
+/** Ícone da linha da rota (empresa sem cadastro de ícone nem lista: 🔸). */
+export function iconeDaRota(rota: Rota, icones?: Map<number, string>): string {
+  const empresa = (rota.empresas || [])[0] as { id?: number; icone?: string } | undefined;
+  return empresa?.icone || (empresa?.id ? icones?.get(empresa.id) : undefined) || PREFIXO_PADRAO;
+}
 
 export interface ResultadoEspelho {
   texto: string;

@@ -12,6 +12,8 @@ import { FilaDeEnvio } from "./FilaDeEnvio";
 interface Configuracao {
   fila: FilaDeEnvio;
   grupoDosMotoristas: string;
+  /** Fila das devolutivas (cadastro, solicitação, cancelamento): 5 s depois do registro e 5 s entre elas. */
+  filaDeDevolutivas?: FilaDeEnvio;
 }
 
 let configuracao: Configuracao | null = null;
@@ -42,7 +44,19 @@ export function jidDaPessoa(pessoa: { whatsAppLid?: string | null; whatsappLid?:
 }
 
 export const avisos = {
-  /** Resposta no chat (ex.: ao passageiro no grupo), pela fila de 20 s. */
+  /**
+   * Devolutiva ao comando de quem escreveu no grupo (@cadastro, @cadastrar, @solicitação, @cancelar):
+   * fila própria, 5 s depois do registro e 5 s entre uma devolutiva e outra.
+   */
+  devolutiva(destino: string, texto: string, mencoes?: string[]): void {
+    if (!destino) return;
+    if (!configuracao) {
+      console.log(`[DEVOLUTIVA sem WhatsApp] ${destino}: ${texto.split("\n")[0]}`);
+      return;
+    }
+    (configuracao.filaDeDevolutivas ?? configuracao.fila).enfileirar(destino, texto, mencoes?.length ? mencoes : undefined);
+  },
+
   noChat(destino: string, texto: string, mencoes?: string[]): void {
     if (destino) enfileirar(destino, texto, mencoes);
   },
@@ -52,9 +66,10 @@ export const avisos = {
     else enfileirar("grupo-dos-motoristas", texto);
   },
 
+  /** No privado do motorista (avisos, bloquinho, rota atribuída): fila das devolutivas, 5 s. */
   paraPessoa(pessoa: Parameters<typeof jidDaPessoa>[0], texto: string, mencoes?: string[]): void {
     const jid = jidDaPessoa(pessoa);
-    if (jid) enfileirar(jid, texto, mencoes?.length ? mencoes : undefined);
+    if (jid) avisos.devolutiva(jid, texto, mencoes?.length ? mencoes : undefined);
     else console.warn(`⚠️ [AVISO SEM DESTINO] ${(pessoa as { nome?: string }).nome ?? "pessoa"} não tem LID nem telefone: "${texto.split("\n")[0]}" não foi enviado.`);
   },
 
@@ -80,3 +95,40 @@ export const avisos = {
     }
   },
 };
+
+/**
+ * Mensagens nos GRUPOS causadas por uma ação do MOTORISTA (pelo app): confirmação/avisar no
+ * grupo dos passageiros, "novo motorista", assumiu/liberou no grupo dos motoristas. Saem pela
+ * fila das devolutivas (5 s depois da ação, 5 s entre uma e outra). Ações do admin continuam
+ * pela fila de 20 s (`avisos`). Mensagens no privado (motorista, admins) também seguem em `avisos`.
+ */
+function enfileirarDevolutiva(destino: string, texto: string, mencoes?: string[]): void {
+  avisos.devolutiva(destino, texto, mencoes);
+}
+
+export const avisosDoMotorista = {
+  noChat(destino: string, texto: string, mencoes?: string[]): void {
+    if (destino) enfileirarDevolutiva(destino, texto, mencoes);
+  },
+
+  paraOGrupoDosMotoristas(texto: string): void {
+    enfileirarDevolutiva(configuracao?.grupoDosMotoristas || "grupo-dos-motoristas", texto);
+  },
+
+  paraPassageiroNoGrupo(grupo: string | null, passageiro: { nome: string; whatsAppLid?: string | null }, texto: string): void {
+    if (!grupo) return;
+    const lid = passageiro.whatsAppLid?.trim();
+    enfileirarDevolutiva(grupo, texto, lid ? [jidDoLid(lid)] : undefined);
+  },
+
+  paraPassageirosNoGrupo(grupo: string | null, passageiros: { whatsAppLid?: string | null }[], texto: string): void {
+    if (!grupo) return;
+    const mencoes = passageiros.map(p => p.whatsAppLid?.trim()).filter((l): l is string => !!l).map(jidDoLid);
+    enfileirarDevolutiva(grupo, texto, mencoes.length ? mencoes : undefined);
+  },
+};
+
+/** Saída dos avisos de grupo conforme quem causou: motorista → 5 s; admin/sistema → 20 s. */
+export function avisosNosGrupos(porMotorista: boolean): typeof avisosDoMotorista {
+  return porMotorista ? avisosDoMotorista : avisos;
+}

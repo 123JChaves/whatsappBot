@@ -78,7 +78,8 @@ class ServicosUsuario {
                 cpf: dados.cpf,
                 email: dados.email,
                 ...(dados.telefoneWhatsApp ? { telefoneWhatsApp: dados.telefoneWhatsApp } : {})
-            }
+            },
+            modo: "qualquerCampo",
         });
         const novoUsuario = this.repositorioUsuario.create(dados);
         if (dados.papeis && dados.papeis.length > 0) {
@@ -126,6 +127,7 @@ class ServicosUsuario {
                     telefoneWhatsApp: dados.telefoneWhatsApp ?? usuarioEditado.telefoneWhatsApp
                 },
                 idParaIgnorar: id,
+                modo: "qualquerCampo",
             });
         }
 

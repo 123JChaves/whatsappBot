@@ -84,6 +84,9 @@ export class ResponsavelDoDiaService {
     await eventBus.publicar(CanaisEventos.RESPONSAVEL_ALTERADO, {
       rotaId, dataExecucao: dataIso(execucao), motoristaId, acao: "DEFINIDO", origem,
     });
+    // Troca feita pelo admin: o motorista recebe no privado a lista da ida da rota (5 s).
+    const { avisarRotaAtribuida } = await import("../../appMotorista/AvisoDeRotaAtribuida");
+    await avisarRotaAtribuida(motoristaId, rotaId, execucao).catch(erro => console.error("❌ [ROTA ATRIBUÍDA]", erro.message));
   }
 
   /** Desfaz a troca: a rota volta a seguir a escala. */

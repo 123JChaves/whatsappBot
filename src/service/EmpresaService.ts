@@ -7,6 +7,7 @@ import validarCamposObrigatorios from "../utils/helpers/VerificarCamposObrigator
 import VerificarDuplicidade from "../utils/helpers/VerificarDuplicidade";
 import validarCNPJCompleto from "../utils/validators/ValidacaoDeCnpj";
 import TextoHelper from "../utils/helpers/TextoHelper";
+import { LIMITE_DA_BUSCA, nomeComecandoCom } from "../utils/helpers/BuscaPorNome";
 import { cache, ChavesCache, TTL } from "../infra/cache/CacheService";
 import { eventBus, CanaisEventos } from "../infra/eventos/EventBus";
 
@@ -17,6 +18,16 @@ class EmpresaService {
     // Service para listar todas as empresas:
     static async listarEmpresas(): Promise<Empresa[]>{
         return cache.obterOuCarregar(ChavesCache.empresasTodas(), TTL.EMPRESAS, () => this.listarEmpresasDoBanco());
+    }
+
+    /** Barra de busca: empresas cujo nome começa com o termo (sem cache). */
+    static async buscarPorNome(termo: string): Promise<Empresa[]>{
+        return this.empresaRepositorio.find({
+            select: { id: true, nome: true, cnpj: true, logo: true },
+            where: { nome: nomeComecandoCom(termo) },
+            order: { nome: "ASC" },
+            take: LIMITE_DA_BUSCA,
+        });
     }
 
     private static async listarEmpresasDoBanco(): Promise<Empresa[]>{

@@ -58,10 +58,11 @@ export async function mostrarEscalaRotativa({ parametro, chatId, ctx, responder 
 
 /** @rotativa_madrugada [dia] — rotas da madrugada (dia seguinte) com os motoristas. */
 /**
- * @lista_tarde [dia] / @lista_madrugada [dia] — publica a lista geral (✅ = pediu a ida) no grupo.
+ * @lista_tarde [dia] / @lista_madrugada [dia] — manda a lista geral (✅ = pediu a ida) no chat em
+ * que o admin deu o comando (grupo ou privado). O botão do app continua publicando no grupo dos motoristas.
  * Sem dia: tarde de hoje / madrugada de amanhã. Com dia: o dia de execução.
  */
-export const publicarListaGeral = (periodo: PeriodoDaLista) => async ({ parametro, ctx, responder }: ComandoAdmin): Promise<void> => {
+export const publicarListaGeral = (periodo: PeriodoDaLista) => async ({ parametro, chatId, responder }: ComandoAdmin): Promise<void> => {
   let execucao = execucaoPadrao(periodo, hojeEmSaoPaulo());
   if (parametro && String(parametro).trim()) {
     const dia = diaValido(String(parametro).trim().split(/\s+/)[0]);
@@ -77,8 +78,7 @@ export const publicarListaGeral = (periodo: PeriodoDaLista) => async ({ parametr
     await responder("LISTA GERAL", `📭 Nenhuma rota da ${periodo === "ROTA_TARDE" ? "tarde" : "madrugada"} cadastrada.`);
     return;
   }
-  for (const lista of listas) avisos.noChat(ctx.grupos.principal, lista.texto, lista.mencoes);
-  await responder("LISTA GERAL", `📤 Lista enviada no grupo dos motoristas.`);
+  for (const lista of listas) avisos.noChat(chatId, lista.texto, lista.mencoes);
 };
 
 /** @refazer_rotativa [dia] — gera de novo (ex.: depois de ativar/inativar motoristas). */

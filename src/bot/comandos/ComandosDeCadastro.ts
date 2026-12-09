@@ -2,6 +2,7 @@ import { AppDataSource } from "../../data-source";
 import { Passageiro } from "../../models/Passageiro";
 import MotoristaService from "../../service/MotoristaService";
 import { ComandoAdmin } from "./ComandoAdmin";
+import { conteudoDaMensagem } from "../mensagens/MensagemRecebida";
 
 /** @abrir_cadastro — libera o "@cadastrar Nome" dos motoristas. */
 export async function abrirCadastroDeMotoristas({ ctx, responder }: ComandoAdmin): Promise<void> {
@@ -38,7 +39,7 @@ export async function vincularLidAoPassageiro({ mensagem, parametro, responder }
       return;
     }
 
-    const mencoes = mensagem.original.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
+    const mencoes = conteudoDaMensagem(mensagem.original.message)?.extendedTextMessage?.contextInfo?.mentionedJid || [];
     const jidMarcado = Array.isArray(mencoes) && mencoes.length > 0 ? String(mencoes[0]).trim() : String(mencoes).trim();
     if (!jidMarcado || jidMarcado === "undefined") {
       await responder("SISTEMA", "❌ *Marque o passageiro utilizando o @ do WhatsApp logo após o ID.*");

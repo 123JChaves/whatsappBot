@@ -1,7 +1,7 @@
 import { Request, Response, Router } from "express";
 import { AppDataSource } from "../data-source";
 import { Motorista } from "../models/Motorista";
-import { SolicitacaoCorrida } from "../models/SolicitaçãoCorrida";
+import { ehDesfechoDoAdmin, SolicitacaoCorrida } from "../models/SolicitaçãoCorrida";
 import { autenticar } from "../middlewares/Autenticacao";
 import { autorizar } from "../middlewares/Autorizar.middleware";
 import { PermissoesDoSistema } from "../utils/dicionario-rbac/DicionarioRbac";
@@ -62,6 +62,18 @@ rotas.post("/corridas/:id/assumir", ...somenteGestor, async (req: Request, res: 
 
 rotas.post("/corridas/:id/bloquear-aceite", ...somenteGestor, async (req: Request, res: Response) => {
   await executar(res, () => corridaService.bloquearAceite(idDaCorrida(req)));
+});
+
+/**
+ * Desfecho marcado pelo admin: { desfecho: "ATENDIDA_CENTRAL" } (a Central atendeu, nenhum
+ * motorista cadastrado) ou { desfecho: "NAO_ATENDIDA" } (o passageiro desistiu).
+ * Para reabrir a corrida, use POST /corridas/:id/liberar.
+ */
+rotas.post("/corridas/:id/desfecho", ...somenteGestor, async (req: Request, res: Response) => {
+  const desfecho = String(req.body?.desfecho || "").toUpperCase();
+  if (!ehDesfechoDoAdmin(desfecho)) throw new RequisicaoInvalidaErro("Informe { \"desfecho\": \"ATENDIDA_CENTRAL\" } ou { \"desfecho\": \"NAO_ATENDIDA\" }.");
+  const admin = (req as any).usuario?.nome as string | undefined;
+  await executar(res, () => corridaService.marcarDesfecho(idDaCorrida(req), desfecho, admin));
 });
 
 function rotaDoPedido(req: Request): { rotaId: number; data: Date; tipoTurno: "IDA" | "VOLTA" } {

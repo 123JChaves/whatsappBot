@@ -74,7 +74,7 @@ export async function buscarRotasOrdenadasNoBanco(periodo: PeriodoRota): Promise
     .getMany();
 }
 
-/** IDs dos passageiros que confirmaram a viagem na data e no turno. */
+/** IDs dos passageiros que pediram a viagem na data e no turno (corrida criada pelo admin sem pedido não conta). */
 export async function passageirosQueConfirmaram(
   passageiroIds: number[],
   dataViagemIso: string,
@@ -86,6 +86,7 @@ export async function passageirosQueConfirmaram(
     .where("s.passageiroId IN (:...ids)", { ids: passageiroIds })
     .andWhere("s.dataViagem = :dataViagemIso", { dataViagemIso })
     .andWhere("s.tipoTurno = :tipoTurno", { tipoTurno })
+    .andWhere("s.criadaPeloAdmin = :criada", { criada: false })
     .getRawMany<{ passageiroId: number }>();
   return new Set(solicitacoes.map(s => Number(s.passageiroId)));
 }

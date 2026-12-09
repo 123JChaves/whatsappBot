@@ -1,7 +1,7 @@
 import { AppDataSource } from "../../../data-source";
 import { mencionar } from "../../../utils/whatsapp/Mencoes";
 import { Passageiro } from "../../../models/Passageiro";
-import { SolicitacaoCorrida } from "../../../models/SolicitaçãoCorrida";
+import { ehDesfechoDoAdmin, SolicitacaoCorrida } from "../../../models/SolicitaçãoCorrida";
 import { CanaisEventos, eventBus } from "../../../infra/eventos/EventBus";
 import { lidPuro } from "../../../utils/whatsapp/IdentificadoresWhatsApp";
 import { anoMesDoDiaFuturo, dataIso, diaMes, hojeEmSaoPaulo } from "../calendario/CalendarioOperacional";
@@ -49,17 +49,30 @@ async function confirmar(passageiro: Passageiro, pedido: PedidoDeCorrida, data: 
   const repositorio = AppDataSource.getRepository(SolicitacaoCorrida);
   const chave = { passageiroId: passageiro.id, dataViagem: dataIso(data), tipoTurno: pedido.tipoTurno };
   const existente = await repositorio.findOneBy(chave);
-  const pedidoAtual = { horarioDesejado: pedido.horario, grupoWhatsApp: grupo, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, naoCompareceu: false };
+  const pedidoAtual = { horarioDesejado: pedido.horario, grupoWhatsApp: grupo, confirmadaPorId: null, confirmadaEm: null, confirmacaoAvisadaEm: null, naoCompareceu: false, criadaPeloAdmin: false };
   let id: number;
   if (existente) {
     // Pedido refeito: mantém a situação (disponível/assumida) e pede nova confirmação.
+    // Se o admin tinha encerrado (Central / não atendida), o pedido novo volta a valer.
     await tirarDasViagens([existente.id]);
-    await repositorio.update({ id: existente.id }, pedidoAtual);
+    const reaberto = ehDesfechoDoAdmin(existente.situacao)
+      ? await corridaService.situacaoDoPedidoNovo(passageiro.rota?.id, data, pedido.tipoTurno, passageiro.id)
+      : {};
+    await repositorio.update({ id: existente.id }, { ...pedidoAtual, ...reaberto });
     id = existente.id;
   } else {
     // Rota liberada: o pedido fica disponível; rota assumida: já vai para quem assumiu.
-    const inicial = await corridaService.situacaoDoPedidoNovo(passageiro.rota?.id, data, pedido.tipoTurno);
-    id = (await repositorio.insert({ ...chave, ...pedidoAtual, ...inicial })).identifiers[0].id;
+    const inicial = await corridaService.situacaoDoPedidoNovo(passageiro.rota?.id, data, pedido.tipoTurno, passageiro.id);
+    try {
+      id = (await repositorio.insert({ ...chave, ...pedidoAtual, ...inicial })).identifiers[0].id;
+    } catch (erro: any) {
+      // Dois pedidos iguais chegando juntos: o segundo vira atualização do primeiro (chave única).
+      const duplicado = erro?.code === "ER_DUP_ENTRY" || erro?.driverError?.code === "ER_DUP_ENTRY";
+      const gravado = duplicado ? await repositorio.findOneBy(chave) : null;
+      if (!gravado) throw erro;
+      await repositorio.update({ id: gravado.id }, pedidoAtual);
+      id = gravado.id;
+    }
   }
   const corrida = await corridaService.buscar(id);
 
@@ -119,17 +132,20 @@ function avisoAoMotorista(nome: string, corrida: SolicitacaoCorrida, tipo: "NOVA
   const rota = corrida.passageiro.rota;
   const [ano, mes, dia] = String(corrida.dataViagem).slice(0, 10).split("-").map(Number);
   const linhas = [
-    `👋 *Olá ${nome}!*`,
+    ` *Olá ${nome}!*`,
     "",
     tipo === "NOVA" ? `Nova solicitação na sua rota *${(rota?.ordem || "").trim()}*:` : `Solicitação *cancelada* na sua rota *${(rota?.ordem || "").trim()}*:`,
     "",
-    `👤 *Passageiro:* ${corrida.passageiro.nome}`,
-    `🧭 *Turno:* ${corrida.tipoTurno}`,
-    `📅 *Data:* ${diaMes(new Date(ano, mes - 1, dia))}`,
+    `*Passageiro:* ${corrida.passageiro.nome}`,
+    `*Tipo de Corrida:* ${corrida.tipoTurno}`,
+    `*Data:* ${diaMes(new Date(ano, mes - 1, dia))}`,
   ];
-  if (corrida.horarioDesejado) linhas.push(`⏰ *Chegada no trabalho:* ${horarioParaTexto(corrida.horarioDesejado)}`);
-  linhas.push(`🆔 *Corrida:* #${corrida.id}`);
-  if (tipo === "NOVA") linhas.push("", "📲 Confirme ou libere pelo *app dos motoristas*.");
+  if (corrida.horarioDesejado) {
+    // Ida: o horário é a chegada ao trabalho; volta: a saída do trabalho.
+    const rotulo = corrida.tipoTurno === "IDA" ? "Chegada ao Trabalho" : "Saída do Trabalho";
+    linhas.push(`*${rotulo}:* ${horarioParaTexto(corrida.horarioDesejado)}`);
+  }
+  if (tipo === "NOVA") linhas.push("", "Confirme ou libere pelo *app dos motoristas*.");
   return linhas.join("\n");
 }
 

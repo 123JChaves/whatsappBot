@@ -62,7 +62,8 @@ describe("Escala rotativa — texto das 16h00", () => {
   it("tarde e madrugada: mostra as duas execuções e as duas rotas", () => {
     const texto = textoDaEscalaRotativa({ publicacao, execucaoTarde: publicacao, execucaoMadrugada: amanha }, linhas);
     expect(texto).toContain("📅 *Escala rotativa do dia 03/12*\n🌅 *Execução:* Tarde de Quinta-feira (03/12)\n🌌 *Execução:* Madrugada de Sexta-feira (04/12)");
-    expect(texto).toContain("1 Ana — 🌅 ROTA 1 18h00 · 🌌 ROTA 8 04h00");
+    expect(texto).toContain("*Rota*\n1 Ana\n");
+    expect(texto).not.toContain("ROTA 8");
     expect(texto).toContain("*Backup*\n2 Bia");
     expect(texto).toContain("*Backup permanente*\n• Caio");
   });
@@ -71,14 +72,14 @@ describe("Escala rotativa — texto das 16h00", () => {
     const texto = textoDaEscalaRotativa({ publicacao, execucaoTarde: null, execucaoMadrugada: amanha }, linhas);
     expect(texto).not.toContain("Tarde de");
     expect(texto).toContain("🌌 *Execução:* Madrugada de Sexta-feira (04/12)");
-    expect(texto).toContain("1 Ana — 🌌 ROTA 8 04h00");
+    expect(texto).toContain("*Rota*\n1 Ana");
   });
 
   it("só tarde: mostra só a execução da tarde", () => {
     const texto = textoDaEscalaRotativa({ publicacao, execucaoTarde: publicacao, execucaoMadrugada: null }, linhas);
     expect(texto).not.toContain("Madrugada de");
     expect(texto).toContain("🌅 *Execução:* Tarde de Quinta-feira (03/12)");
-    expect(texto).toContain("1 Ana — 🌅 ROTA 1 18h00");
+    expect(texto).toContain("*Rota*\n1 Ana");
   });
 
   it("sem rotas: não mostra nenhuma execução", () => {
@@ -136,7 +137,7 @@ describe("Lista geral das rotas", () => {
   ];
   const rota = { id: 11, ordem: "ROTA 11", nome: "Aeroporto", horario: "04h00", empresas: [{ nome: "Employer" }], passageiros };
 
-  it("uma lista só, sem 'ida' no título e sem o 📌; quem pediu fica ✅", () => {
+  it("uma lista só, sem 'ida' no título, com 🔸/🔹 no lugar do 📌; quem pediu fica ✅", () => {
     const mencoes: string[] = [];
     const marcas = new Map([[2, { pediu: true, observacao: "🔁 Carlos" }]]);
     const texto = textoDaLista("ROTA_MADRUGADA", new Date(2026, 11, 5),
@@ -145,12 +146,28 @@ describe("Lista geral das rotas", () => {
       "🌌 *Atendimento do turno da madrugada:*",
       "📅 *Execução:* Sábado (05/12/2026)",
       "",
-      "EMPLOYER - ROTA 11 - Aeroporto: 04h00/@999",
+      "🔸EMPLOYER - ROTA 11 - Aeroporto: 04h00/@999",
       "",
       "1️⃣ Lorena - Rua da Soja, 201❌",
       "2️⃣ Rayssa - Rua Santa Cruz, 1959✅ 🔁 Carlos",
     ]);
     expect(mencoes).toEqual(["999@lid"]);
+  });
+
+  it("🔸 e 🔹 alternam por empresa; a mesma empresa mantém o ícone; ícone cadastrado vale", () => {
+    const comEmpresa = (id: number, ordem: string, empresa: any) => ({ rota: { ...rota, id, ordem, empresas: [empresa] }, motorista: null, liberada: false });
+    const gi = { id: 1, nome: "Gi Group" }, employer = { id: 2, nome: "Employer" }, outra = { id: 3, nome: "Outra", icone: "⭐" };
+    const linhas = textoDaLista("ROTA_MADRUGADA", new Date(2026, 11, 5),
+      [comEmpresa(1, "ROTA 2", gi), comEmpresa(2, "ROTA 3", employer), comEmpresa(3, "ROTA 4", gi), comEmpresa(4, "ROTA 5", outra)], new Map(), [])
+      .split("\n").filter((l: string) => l.includes(" - ROTA "));
+    expect(linhas.map((l: string) => l.split(" - ")[0])).toEqual(["🔸GI GROUP", "🔹EMPLOYER", "🔸GI GROUP", "⭐OUTRA"]);
+  });
+
+  it("desfechos do admin na lista: Central fica ✅ com 🏢, não atendida fica ❌ com 🚫", () => {
+    const marcas = new Map([[1, { pediu: true, observacao: "🏢 Central" }], [2, { pediu: false, observacao: "🚫 não atendida" }]]);
+    const texto = textoDaLista("ROTA_MADRUGADA", new Date(2026, 11, 5), [{ rota, motorista: null, liberada: false }], marcas, []);
+    expect(texto).toContain("1️⃣ Lorena - Rua da Soja, 201✅ 🏢 Central");
+    expect(texto).toContain("2️⃣ Rayssa - Rua Santa Cruz, 1959❌ 🚫 não atendida");
   });
 
   it("rota liberada aparece sem motorista", () => {
