@@ -61,7 +61,7 @@ describe("Escala rotativa — texto das 16h00", () => {
 
   it("tarde e madrugada: mostra as duas execuções e as duas rotas", () => {
     const texto = textoDaEscalaRotativa({ publicacao, execucaoTarde: publicacao, execucaoMadrugada: amanha }, linhas);
-    expect(texto).toContain("📅 *Escala rotativa do dia 03/12*\n🌅 *Execução:* Tarde de Quinta-feira (03/12)\n🌌 *Execução:* Madrugada de Sexta-feira (04/12)");
+    expect(texto).toContain("📅 *Escala do dia 03/12*\n🌅 *Execução:* Tarde de Quinta-feira (03/12)\n🌌 *Execução:* Madrugada de Sexta-feira (04/12)");
     expect(texto).toContain("*Rota*\n1 Ana\n");
     expect(texto).not.toContain("ROTA 8");
     expect(texto).toContain("*Backup*\n2 Bia");
@@ -85,7 +85,7 @@ describe("Escala rotativa — texto das 16h00", () => {
   it("sem rotas: não mostra nenhuma execução", () => {
     const texto = textoDaEscalaRotativa({ publicacao, execucaoTarde: null, execucaoMadrugada: null },
       [{ posicao: 1, nome: "Bia", categoria: "BACKUP" }]);
-    expect(texto).toBe("📅 *Escala rotativa do dia 03/12*\n\n*Backup*\n1 Bia");
+    expect(texto).toBe("📅 *Escala do dia 03/12*\n\n*Backup*\n1 Bia");
   });
 });
 
